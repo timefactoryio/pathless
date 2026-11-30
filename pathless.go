@@ -4,27 +4,33 @@ import (
 	"fmt"
 
 	"github.com/timefactoryio/pathless/one"
+	"github.com/timefactoryio/pathless/zero"
 )
 
 type Pathless struct {
-	*one.One
+	zero.Zero
+	one.One
+	pathless string
+	path     string
 }
 
 func NewPathless(args ...string) *Pathless {
-	pathless := "*"
-	path := "http://localhost:1001"
+	p := &Pathless{
+		pathless: "*",
+		path:     "http://localhost:1001",
+	}
 	switch len(args) {
 	case 0:
 	case 2:
-		pathless = "https://" + args[0]
-		path = "https://" + args[1]
+		p.pathless = "https://" + args[0]
+		p.path = "https://" + args[1]
 	default:
 		panic(fmt.Sprintf(
 			"pathless.NewPathless: expected 0 or 2 arguments, got %d",
 			len(args),
 		))
 	}
-	return &Pathless{
-		One: one.NewOne(pathless, path),
-	}
+	p.Zero = zero.NewZero(p.path)
+	p.One = one.NewOne(p.pathless, p.Zero)
+	return p
 }

@@ -119,12 +119,12 @@ no servers. Normally use `NewPathless` instead.
 collection of resource pointers. Directory input starts with a root record whose
 type is empty and data is nil; nested files use relative names such as `slides/first`.
 
-`Frame(source)` and `Panel(source)` validate and store HTML entries in their
-respective collections. `Frames()` serializes both collections with `Encode`.
-
-`one.One.Frames()` returns `Encode(frames, panels)`: two consecutive collections, frames
-first and panels second. Each has its own entry count, including zero for an
-empty collection, preserving the boundary without modifying either collection.
+`Frame(uri, tag)` loads a file path or HTTP(S) URL through `Input`, requires
+exactly one HTML resource, and appends it to the frame collection in
+registration order. Each stored entry has cloned metadata with
+`tag` set to the supplied value (`frame` or `panel`); the supplied resource is
+not modified. `Frames()` serializes and gzip-compresses that collection.
+The browser uses `tag` to distinguish frames from panels.
 
 Each variadic boolean below defaults to false. Only its first value is used;
 additional values are ignored.
@@ -270,19 +270,27 @@ unknown paths can return the bootstrap instead of `404`.
 Exported by `github.com/timefactoryio/pathless/zero`:
 
 ```go
-type Zero struct {
-        Origin []byte
+type Zero interface {
+        Input(string) (N, error)
+        Output(N) error
+        Public(N) error
+        Load(string) (N, error)
+        Pathless() *One
 }
 
-func NewZero(circuitURL string, compressed ...bool) *Zero
+func NewZero(path string) Zero
 ```
 
-`NewZero` uses a shared, pre-parsed template to
-render the supplied circuit URL, shell, Pathless script, and Input script once
-into the exported `Origin` bytes. Passing `true` gzip-compresses those bytes at
-`gzip.BestCompression`;
-omitting the flag or passing `false` keeps raw HTML. Only the first flag is used.
-When serving compressed bytes, the HTTP layer must set `Content-Encoding: gzip`.
+`Public(n)` stores the collection in the output map under its first entry's
+`name` metadata, replacing any collection already stored under that name.
+An explicitly empty name is allowed. A missing first entry or missing name
+metadata returns an error.
+
+`NewZero` embeds the scripts and renders the supplied circuit path into the
+HTML shell once during initialization. `Pathless()` returns the same cached
+`*One` resource on every call, named `pathless`, with type
+`text/html; charset=utf-8` and uncompressed HTML bytes. Treat this shared
+resource, its metadata, and its data as read-only.
 It provides no HTTP handling and starts no
 server or listener. Rebuild the Go
 application after editing embedded assets.
@@ -300,18 +308,17 @@ type One struct {
 
 func NewOne() *One
 
-func (*One) Frame(string) error
-func (*One) Panel(string) error
+func (*One) Frame(uri, tag string) error
 func (*One) Frames() []byte
 ```
 
-`NewOne` initializes `fx.Fx`, empty frame/panel collections, and two muxes.
+`NewOne` initializes `zero.Zero`, an empty shared frame/panel collection, and two muxes.
 Construction starts no listeners and registers no handlers. Use the muxes with
 your own HTTP servers, or call `Start` to listen on `:1000` and `:1001`.
 
 ```go
 server := one.NewOne()
-if err := server.Frame("./home.html"); err != nil {
+if err := server.Frame("./home.html", "frame"); err != nil {
         log.Fatal(err)
 }
 payload := server.Frames()

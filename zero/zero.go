@@ -1,65 +1,71 @@
 package zero
 
 import (
-	"bytes"
-	"compress/gzip"
-	_ "embed"
-	"html/template"
-	"io"
+	"fmt"
+	"maps"
+	"mime"
+	"net/http"
+	"time"
 
 	"github.com/timefactoryio/pathless/fx"
 )
 
-//go:embed zero.html
-var origin string
-
-//go:embed pathless.js
-var pathless template.JS
-
-//go:embed input.js
-var input template.JS
-
-var zero = template.Must(template.New("").Parse(origin))
-
-type Zero struct {
-	fx.Fx
-	Domain   string
-	Path     string
-	Pathless []byte
+type Zero interface {
+	Input(string) (N, error)
+	Output() map[string]N
+	Public(N) error
+	Load(string) (N, error)
+	Pathless() *One
+	Frame(uri, tag string) error
+	Frames() N
 }
 
-func NewZero(domain, path string, compressed ...bool) *Zero {
-	return &Zero{
-		Pathless: execute(path, len(compressed) > 0 && compressed[0]),
-		Path:     path,
-		Domain:   domain,
-		Fx:       fx.NewFx(),
+type zero struct {
+	pathless *One
+	frames   N
+	output   map[string]N
+	client   *http.Client
+}
+
+func NewZero(path string) Zero {
+	return &zero{
+		client: &http.Client{Timeout: 10 * time.Second},
+		frames: nil,
+		output: make(map[string]N),
+		pathless: &One{
+			Meta: map[string]string{"name": "pathless", "type": "text/html; charset=utf-8"},
+			Data: fx.Pathless(path),
+		},
 	}
 }
 
-func execute(path string, compressed bool) []byte {
-	var buf bytes.Buffer
-	var writer io.Writer = &buf
-	if compressed {
-		var err error
-		writer, err = gzip.NewWriterLevel(&buf, gzip.BestCompression)
-		if err != nil {
-			panic(err)
-		}
-	} else {
-		buf.Grow(len(origin) + len(pathless) + len(input) + len(path))
+func (z *zero) Output() map[string]N {
+	return z.output
+}
+
+func (z *zero) Pathless() *One {
+	return z.pathless
+}
+
+func (z *zero) Frames() N {
+	return z.frames
+}
+
+func (z *zero) Frame(uri, tag string) error {
+	entries, err := z.Input(uri)
+	if err != nil {
+		return err
 	}
-	if err := zero.Execute(writer, struct {
-		PATH     string
-		PATHLESS template.JS
-		INPUT    template.JS
-	}{path, pathless, input}); err != nil {
-		panic(err)
+	if len(entries) != 1 || entries[0] == nil {
+		return fmt.Errorf("frame %q: expected a single HTML resource", uri)
 	}
-	if compressor, ok := writer.(*gzip.Writer); ok {
-		if err := compressor.Close(); err != nil {
-			panic(err)
-		}
+	one := entries[0]
+	contentType := one.Meta["type"]
+	if typ, _, err := mime.ParseMediaType(contentType); err != nil || typ != "text/html" {
+		return fmt.Errorf("entry %q: expected text/html, got %q", one.Meta["name"], contentType)
 	}
-	return buf.Bytes()
+	meta := maps.Clone(one.Meta)
+	meta["tag"] = tag
+	z.frames = append(z.frames, &One{Meta: meta, Data: one.Data})
+	return nil
 }

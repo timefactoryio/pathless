@@ -1,4 +1,4 @@
-package fx
+package zero
 
 import (
 	"fmt"
@@ -11,26 +11,26 @@ import (
 	"strings"
 )
 
-func (f *fx) Input(source string) (N, error) {
-	if strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://") {
-		return f.payload(source)
+func (z *zero) Input(uri string) (N, error) {
+	if strings.HasPrefix(uri, "http://") || strings.HasPrefix(uri, "https://") {
+		return z.payload(uri)
 	}
-	info, err := os.Stat(source)
+	info, err := os.Stat(uri)
 	if err != nil {
-		return nil, fmt.Errorf("stat %q: %w", source, err)
+		return nil, fmt.Errorf("stat %q: %w", uri, err)
 	}
 	if info.IsDir() {
-		return f.dir(source)
+		return z.dir(uri)
 	}
-	file, err := f.file(source)
+	file, err := z.file(uri)
 	if err != nil {
 		return nil, err
 	}
 	return N{file}, nil
 }
 
-func (f *fx) Load(source string) (N, error) {
-	payload, err := f.payload(source)
+func (z *zero) Load(source string) (N, error) {
+	payload, err := z.payload(source)
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +41,19 @@ func (f *fx) Load(source string) (N, error) {
 	return entries, nil
 }
 
-func (f *fx) file(path string) (*One, error) {
+func (z *zero) Public(n N) error {
+	if len(n) == 0 || n[0] == nil {
+		return fmt.Errorf("public: missing first entry")
+	}
+	name, ok := n[0].Meta["name"]
+	if !ok {
+		return fmt.Errorf("public: first entry is missing name metadata")
+	}
+	z.output[name] = n
+	return nil
+}
+
+func (z *zero) file(path string) (*One, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read file %q: %w", path, err)
@@ -56,8 +68,8 @@ func (f *fx) file(path string) (*One, error) {
 	}, nil
 }
 
-func (f *fx) payload(source string) (N, error) {
-	resp, err := f.client.Get(source)
+func (z *zero) payload(source string) (N, error) {
+	resp, err := z.client.Get(source)
 	if err != nil {
 		return nil, fmt.Errorf("get %q: %w", source, err)
 	}
@@ -85,7 +97,7 @@ func (f *fx) payload(source string) (N, error) {
 	}}, nil
 }
 
-func (f *fx) dir(path string) (N, error) {
+func (z *zero) dir(path string) (N, error) {
 	var groups [][]*One
 	directories := make(map[string]int)
 	err := fs.WalkDir(os.DirFS(path), ".", func(relative string, entry fs.DirEntry, err error) error {
@@ -105,7 +117,7 @@ func (f *fx) dir(path string) (N, error) {
 		if relative == "." {
 			return fmt.Errorf("read dir %q: not a directory", path)
 		}
-		file, err := f.file(fullPath)
+		file, err := z.file(fullPath)
 		if err != nil {
 			return err
 		}
@@ -117,10 +129,10 @@ func (f *fx) dir(path string) (N, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.normalize(groups), nil
+	return z.normalize(groups), nil
 }
 
-func (f *fx) normalize(groups [][]*One) N {
+func (z *zero) normalize(groups [][]*One) N {
 	trim := func(name string) string {
 		ext := filepath.Ext(name)
 		if ext == filepath.Base(name) {

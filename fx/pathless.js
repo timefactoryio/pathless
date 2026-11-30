@@ -20,12 +20,12 @@ class Pathless {
 
 	async init() {
 		for (const {
-			meta: { role },
+			meta: { tag },
 			data,
 		} of await this.source()) {
-			if (role !== 'frame' && role !== 'panel')
-				throw new Error(`Unknown template role: ${role}`);
-			(role === 'frame' ? this.frames : this.panels).push(
+			if (tag !== 'frame' && tag !== 'panel')
+				throw new Error(`Unknown template tag: ${tag}`);
+			(tag === 'frame' ? this.frames : this.panels).push(
 				Pathless.#range.createContextualFragment(
 					Pathless.#decoder.decode(data),
 				),

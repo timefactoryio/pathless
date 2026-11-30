@@ -6,60 +6,66 @@ import (
 	"github.com/timefactoryio/pathless/zero"
 )
 
-type One struct {
-	*zero.Zero
-	Pathless *http.ServeMux
-	Path     *http.ServeMux
-	frames   []byte
+type One interface{}
+
+type one struct {
+	*Http
+	zero   zero.Zero
+	domain string
 }
 
-func NewOne(pathless, path string) *One {
-	return &One{
-		Zero:     zero.NewZero(pathless, path, true),
-		Pathless: http.NewServeMux(),
-		Path:     http.NewServeMux(),
-		frames:   nil,
+func NewOne(pathless string) One {
+	shell := source.Pathless()
+	return &one{
+		Http:   NewHttp(pathless, shell.Meta["type"], shell.Data, source.Frames().Encode(true)),
+		zero:   source,
+		domain: pathless,
 	}
 }
 
-func (o *One) origin(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" || r.URL.RawQuery != "" {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Encoding", "gzip")
-	w.Write(o.Zero.Pathless)
+type Http struct {
+	Pathless *http.Server
+	Path     *http.Server
 }
 
-func (o *One) circuit(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/octet-stream")
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	w.Header().Set("Content-Encoding", "gzip")
-	w.Write(o.frames)
+func NewHttp(domain, contentType string, shell, frames []byte) *Http {
+	h := &Http{}
+	pathless := http.NewServeMux()
+	path := http.NewServeMux()
+	pathless.HandleFunc("/", h.pathless(contentType, shell))
+	path.HandleFunc("/", h.path(frames))
+	h.Pathless = &http.Server{Addr: ":1000", Handler: pathless}
+	h.Path = &http.Server{Addr: ":1001", Handler: h.cors(domain, path)}
+	return h
 }
 
-func (o *One) cors(next http.Handler) http.Handler {
+func (h *Http) pathless(contentType string, data []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" || r.URL.RawQuery != "" {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.Write(data)
+	}
+}
+
+func (h *Http) path(data []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Write(data)
+	}
+}
+
+func (h *Http) cors(domain string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", o.Domain)
+		w.Header().Set("Access-Control-Allow-Origin", domain)
 		w.Header().Set("Access-Control-Allow-Methods", "GET")
 		next.ServeHTTP(w, r)
 	})
-}
-
-func (o *One) Start() {
-	o.frames = o.Frames(true)
-	o.Pathless.HandleFunc("/", o.origin)
-	o.Path.HandleFunc("/", o.circuit)
-	go func() {
-		if err := http.ListenAndServe(":1000", o.Pathless); err != nil {
-			panic(err)
-		}
-	}()
-	if err := http.ListenAndServe(":1001", o.cors(o.Path)); err != nil {
-		panic(err)
-	}
 }

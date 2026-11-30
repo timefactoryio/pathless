@@ -1,56 +1,31 @@
 package fx
 
 import (
-	"fmt"
-	"maps"
-	"mime"
-	"net/http"
-	"slices"
-	"time"
+	"bytes"
+	_ "embed"
+	"html/template"
 )
 
-type Fx interface {
-	Input(string) (N, error)
-	Load(string) (N, error)
-	Frame(*One) error
-	Panel(*One) error
-	Frames(...bool) []byte
-}
+//go:embed zero.html
+var origin string
 
-type fx struct {
-	frames N
-	panels N
-	client *http.Client
-}
+//go:embed pathless.js
+var pathless template.JS
 
-func NewFx() Fx {
-	return &fx{
-		client: &http.Client{Timeout: 10 * time.Second},
+//go:embed input.js
+var input template.JS
+
+var zero = template.Must(template.New("").Parse(origin))
+
+func Pathless(path string) []byte {
+	var buf bytes.Buffer
+	buf.Grow(len(origin) + len(pathless) + len(input) + len(path))
+	if err := zero.Execute(&buf, struct {
+		PATH     string
+		PATHLESS template.JS
+		INPUT    template.JS
+	}{path, pathless, input}); err != nil {
+		panic(err)
 	}
-}
-
-func (f *fx) Frames(compress ...bool) []byte {
-	return slices.Concat(f.frames, f.panels).Encode(compress...)
-}
-
-func (f *fx) Frame(one *One) error {
-	return f.html(one, "frame", &f.frames)
-}
-
-func (f *fx) Panel(one *One) error {
-	return f.html(one, "panel", &f.panels)
-}
-
-func (f *fx) html(one *One, role string, target *N) error {
-	if one == nil {
-		return fmt.Errorf("expected an HTML resource, got nil")
-	}
-	contentType := one.Meta["type"]
-	if typ, _, err := mime.ParseMediaType(contentType); err != nil || typ != "text/html" {
-		return fmt.Errorf("entry %q: expected text/html, got %q", one.Meta["name"], contentType)
-	}
-	meta := maps.Clone(one.Meta)
-	meta["role"] = role
-	*target = append(*target, &One{Meta: meta, Data: one.Data})
-	return nil
+	return buf.Bytes()
 }
