@@ -29,30 +29,6 @@ func (z *zero) Input(uri string) (N, error) {
 	return N{file}, nil
 }
 
-func (z *zero) Load(source string) (N, error) {
-	payload, err := z.payload(source)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := Decode(payload[0].Data)
-	if err != nil {
-		return nil, fmt.Errorf("decode %q: %w", source, err)
-	}
-	return entries, nil
-}
-
-func (z *zero) Public(n N) error {
-	if len(n) == 0 || n[0] == nil {
-		return fmt.Errorf("public: missing first entry")
-	}
-	name, ok := n[0].Meta["name"]
-	if !ok {
-		return fmt.Errorf("public: first entry is missing name metadata")
-	}
-	z.output[name] = n
-	return nil
-}
-
 func (z *zero) file(path string) (*One, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

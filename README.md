@@ -80,7 +80,10 @@ In local mode, the browser substitutes its current hostname for `localhost`
 in the circuit URL.
 
 Construction renders the uncompressed shell without starting a server.
-`Start` delegates both servers to `one`. Non-root shell paths and nonempty queries receive a `303` redirect
+`One.Pathless()` returns the client HTTP server on `:1000`;
+`One.Path(origin)` returns the circuit HTTP server on `:1001`, with
+frames/public routing wrapped in CORS. These methods create servers without
+starting them; `Start` starts both. Non-root shell paths and nonempty queries receive a `303` redirect
 to `/`. Server errors panic. There is no shutdown, context, listener, port,
 or HTTP-client configuration API.
 

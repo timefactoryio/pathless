@@ -56,6 +56,18 @@ func zip(data []byte) []byte {
 	return buf.Bytes()
 }
 
+func (z *zero) Load(source string) (N, error) {
+	payload, err := z.payload(source)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := Decode(payload[0].Data)
+	if err != nil {
+		return nil, fmt.Errorf("decode %q: %w", source, err)
+	}
+	return entries, nil
+}
+
 // Decode reconstructs a payload from its binary encoding.
 func Decode(data []byte) (N, error) {
 	field := func() ([]byte, error) {

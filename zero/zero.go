@@ -6,66 +6,65 @@ import (
 	"mime"
 	"net/http"
 	"time"
-
-	"github.com/timefactoryio/pathless/fx"
 )
 
 type Zero interface {
 	Input(string) (N, error)
-	Output() map[string]N
-	Public(N) error
-	Load(string) (N, error)
-	Pathless() *One
-	Frame(uri, tag string) error
+	Output(N) error
+	Frame(string, ...map[string]string) error
 	Frames() N
+	Public() []N
 }
 
 type zero struct {
-	pathless *One
-	frames   N
-	output   map[string]N
-	client   *http.Client
+	client *http.Client
+	public []N
+	frames N
 }
 
-func NewZero(path string) Zero {
+func NewZero() Zero {
 	return &zero{
 		client: &http.Client{Timeout: 10 * time.Second},
-		frames: nil,
-		output: make(map[string]N),
-		pathless: &One{
-			Meta: map[string]string{"name": "pathless", "type": "text/html; charset=utf-8"},
-			Data: fx.Pathless(path),
-		},
+		public: make([]N, 0),
 	}
-}
-
-func (z *zero) Output() map[string]N {
-	return z.output
-}
-
-func (z *zero) Pathless() *One {
-	return z.pathless
 }
 
 func (z *zero) Frames() N {
 	return z.frames
 }
 
-func (z *zero) Frame(uri, tag string) error {
+func (z *zero) Public() []N {
+	return z.public
+}
+
+func (z *zero) Frame(uri string, metadata ...map[string]string) error {
+	if len(metadata) > 1 {
+		return fmt.Errorf("frame: expected at most one metadata map, got %d", len(metadata))
+	}
 	entries, err := z.Input(uri)
 	if err != nil {
 		return err
 	}
-	if len(entries) != 1 || entries[0] == nil {
-		return fmt.Errorf("frame %q: expected a single HTML resource", uri)
+	for _, entry := range entries {
+		if typ, _, err := mime.ParseMediaType(entry.Meta["type"]); err == nil && typ == "text/html" {
+			entry.Meta["tag"] = "frame"
+			if len(metadata) == 1 {
+				maps.Copy(entry.Meta, metadata[0])
+			}
+			z.frames = append(z.frames, entry)
+		}
 	}
-	one := entries[0]
-	contentType := one.Meta["type"]
-	if typ, _, err := mime.ParseMediaType(contentType); err != nil || typ != "text/html" {
-		return fmt.Errorf("entry %q: expected text/html, got %q", one.Meta["name"], contentType)
+	return nil
+}
+
+func (z *zero) Output(n N) error {
+	if len(n) == 0 || n[0] == nil {
+		return fmt.Errorf("output: missing first entry")
 	}
-	meta := maps.Clone(one.Meta)
-	meta["tag"] = tag
-	z.frames = append(z.frames, &One{Meta: meta, Data: one.Data})
+	_, ok := n[0].Meta["name"]
+	if !ok {
+		return fmt.Errorf("output: first entry is missing name metadata")
+	}
+	z.public = append(z.public, n)
 	return nil
 }
