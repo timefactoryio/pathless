@@ -10,10 +10,9 @@ import (
 
 type Zero interface {
 	Input(string) (N, error)
-	Output(N) error
-	Frame(string, ...map[string]string) error
-	Frames() N
-	Public() []N
+	Output(...N) []N
+	Frame(string, ...map[string]string) (*One, error)
+	Frames(...*One) N
 }
 
 type zero struct {
@@ -26,45 +25,35 @@ func NewZero() Zero {
 	return &zero{
 		client: &http.Client{Timeout: 10 * time.Second},
 		public: make([]N, 0),
+		frames: make(N, 0),
 	}
 }
 
-func (z *zero) Frames() N {
+func (z *zero) Frames(frames ...*One) N {
+	z.frames = append(z.frames, frames...)
 	return z.frames
 }
 
-func (z *zero) Public() []N {
+func (z *zero) Output(entries ...N) []N {
+	z.public = append(z.public, entries...)
 	return z.public
 }
 
-func (z *zero) Frame(uri string, metadata ...map[string]string) error {
+func (z *zero) Frame(uri string, metadata ...map[string]string) (*One, error) {
 	if len(metadata) > 1 {
-		return fmt.Errorf("frame: expected at most one metadata map, got %d", len(metadata))
+		return nil, fmt.Errorf("frame: expected at most one metadata map, got %d", len(metadata))
 	}
 	entries, err := z.Input(uri)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, entry := range entries {
-		if typ, _, err := mime.ParseMediaType(entry.Meta["type"]); err == nil && typ == "text/html" {
-			entry.Meta["tag"] = "frame"
-			if len(metadata) == 1 {
-				maps.Copy(entry.Meta, metadata[0])
-			}
-			z.frames = append(z.frames, entry)
-		}
+	entry := entries[0]
+	if typ, _, err := mime.ParseMediaType(entry.Meta["type"]); err != nil || typ != "text/html" {
+		return nil, fmt.Errorf("frame %q: expected text/html, got %q", uri, entry.Meta["type"])
 	}
-	return nil
-}
-
-func (z *zero) Output(n N) error {
-	if len(n) == 0 || n[0] == nil {
-		return fmt.Errorf("output: missing first entry")
+	entry.Meta["tag"] = "frame"
+	if len(metadata) == 1 {
+		maps.Copy(entry.Meta, metadata[0])
 	}
-	_, ok := n[0].Meta["name"]
-	if !ok {
-		return fmt.Errorf("output: first entry is missing name metadata")
-	}
-	z.public = append(z.public, n)
-	return nil
+	return entry, nil
 }

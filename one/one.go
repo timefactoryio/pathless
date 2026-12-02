@@ -23,7 +23,7 @@ func NewOne(z zero.Zero, f fx.Fx) One {
 }
 
 func (o *one) Pathless() *http.Server {
-	data := o.Fx.Origin()
+	data := o.Origin()
 	return &http.Server{
 		Addr: ":1000",
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +54,7 @@ func (o *one) frames() http.HandlerFunc {
 }
 
 func (o *one) public() http.HandlerFunc {
-	entries := o.Zero.Public()
+	entries := o.Output()
 	output := make(map[string][]byte, len(entries))
 	for _, entry := range entries {
 		output[entry[0].Meta["name"]] = entry.Encode(true)
