@@ -1,6 +1,8 @@
 package one
 
 import (
+	"bytes"
+	"compress/gzip"
 	"net/http"
 	"strings"
 
@@ -23,7 +25,7 @@ func NewOne(z zero.Zero, f fx.Fx) One {
 }
 
 func (o *one) Pathless() *http.Server {
-	data := o.Origin()
+	data := zip(o.Origin())
 	return &http.Server{
 		Addr: ":1000",
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -32,6 +34,7 @@ func (o *one) Pathless() *http.Server {
 				return
 			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Encoding", "gzip")
 			w.Write(data)
 		}),
 	}
@@ -45,7 +48,7 @@ func (o *one) Path(domain string) *http.Server {
 }
 
 func (o *one) frames() http.HandlerFunc {
-	data := o.Zero.Frames().Encode(true)
+	data := zip(o.Frames().Encode())
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Encoding", "gzip")
@@ -57,7 +60,7 @@ func (o *one) public() http.HandlerFunc {
 	entries := o.Output()
 	output := make(map[string][]byte, len(entries))
 	for _, entry := range entries {
-		output[entry[0].Meta["name"]] = entry.Encode(true)
+		output[entry[0].Meta["name"]] = zip(entry.Encode())
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		data, ok := output[strings.TrimPrefix(r.URL.Path, "/")]
@@ -81,4 +84,19 @@ func (o *one) cors(domain string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func zip(data []byte) []byte {
+	var buf bytes.Buffer
+	writer, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if err != nil {
+		panic(err)
+	}
+	if _, err := writer.Write(data); err != nil {
+		panic(err)
+	}
+	if err := writer.Close(); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
 }

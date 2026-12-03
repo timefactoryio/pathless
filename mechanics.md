@@ -1,458 +1,129 @@
 # Mechanics
 
-This guide describes the components behind the public API in
-[README.md](README.md). Private names are implementation details, not additional
-application contracts.
+Implementation notes for the API in [README.md](README.md).
 
-## Ownership
+## Go lifecycle
 
-| Component          | Owns                                                                     |
-| ------------------ | ------------------------------------------------------------------------ |
-| Go `Pathless`      | Embedded `fx.Fx` interface                                               |
-| `zero.Zero`        | Universe bytes, shell origin, private circuit URL and shell mux          |
-| Private `fx`       | **** Zero reference, frames/panels, routes, circuit mux, HTTP client     |
-| Browser `Pathless` | Root, resource/blob cache, decoded frames/panels, universe               |
-| Browser `Universe` | Space records, geometry, bindings, layout/focus, public API registration |
-| Browser `Pointer`  | Active gesture, pointer-event dispatch                                   |
+1. `NewPathless` creates `zero.Zero`, renders the client with `fx.NewFx`, and
+   shares both with `one.NewOne`. Nothing listens during construction.
+2. Application code loads or generates resources. `Frame(entry)` validates HTML
+   and defaults an absent tag without loading content; `Frames` registers the
+   resource. `Output` registers public collections.
+3. `Pathless()` builds a client server with cached gzip HTML. `Path(origin)`
+   encodes and gzips frames and public collections, builds a mux, and wraps
+   it in CORS. Each factory call creates a new server and payload snapshot.
+4. `Start` starts those servers on `:1000` and `:1001`. Alternatively, the
+   caller can configure and run the returned servers directly.
 
-There is no separate Go `one` serving package: `fx.One` is the tree data type,
-and `fx` encodes and serves circuit payloads.
+Registration and resource mutation are not synchronized. Complete both before
+creating servers. Returned collections share their slices and resource pointers;
+they are not independent snapshots.
 
-## Construction
+Public lookup uses the first entry's `name` as a map key. It removes one leading
+slash from the request path and otherwise matches exactly. Queries do not
+participate. The exact circuit root serves frames, not a public collection;
+unknown keys return `404`. Standard `http.ServeMux` path cleaning still applies.
 
-1. `NewPathless(args...)` calls `zero.NewZero(args...)`.
-2. `NewZero` chooses local/hosted origins, exposes embedded universe bytes,
-   and calls `Zero.pathless` to render/compress/register the shell.
-3. `NewZero` launches the shell server on `:1000` in a goroutine.
-4. `fx.NewFx` allocates routes, the circuit mux, and the HTTP client.
-5. Application code registers content with `Input` and `Frame`.
-6. `Start` encodes bootstrap/public routes, registers handlers, and blocks
-   serving the CORS-wrapped circuit mux on `:1001`.
+CORS headers also apply to errors. OPTIONS returns `204` before routing and
+does not carry payload headers. Other methods pass through. Gzip uses best
+compression once per server build, not once per request. There is no
+`Accept-Encoding` negotiation or built-in shutdown coordination.
 
-These are separate HTTP servers with no exposed shutdown handle. `Start`
-does not watch files or dynamically register later content.
+## Input
 
-### Zero Internals
+[zero/input.go](zero/input.go) dispatches HTTP(S) URLs to a GET helper and
+local paths through `os.Stat` to a file reader or recursive directory walk.
 
-`pathlessHTML` embeds [zero/zero.html](zero/zero.html) as a string;
-`universeHTML` embeds [zero/one.html](zero/one.html) as bytes. Editing either
-file requires rebuilding the Go application.
+Directory normalization keeps one root header and groups files by directory
+in traversal order. Child directory headers are omitted. It strips final file
+extensions unless the shortened relative name collides with another file or
+child directory name; extensionless dotfiles are preserved.
 
-`Zero.pathless` renders the shell with `html/template`, passing the private
-`circuitURL` as `CIRCUIT`. `Zero.zip` compresses it using `gzip.BestCompression`.
-The shell handler closes over these bytes: no per-request rendering/compression.
-It redirects non-root paths/nonempty queries and otherwise serves gzip HTML.
+A normalized `sequence` file contains newline-separated local file names.
+Listed files come first, unknown/repeated names are ignored, and remaining
+files keep traversal order. Sequence files are not included in the result.
+MIME detection happens before name normalization.
 
-Private `mux` owns shell routing. Exported `PathlessURL` supplies circuit CORS,
-not the server's bind address. Hosted mode changes advertised HTTPS origins,
-not the plain HTTP listeners.
+Input returns bytes without decoding or registration. The private implementation
+also has a `Load` method, but it is not exposed by `Zero`; public callers use
+`zero.Decode` when needed.
 
-## Content Pipeline
+## Binary transport
 
-### fx State
-
-```go
-type fx struct {
-    z      *zero.Zero
-    frames []*One
-    panels []*One
-    routes map[string][]*One
-    mux    *http.ServeMux
-    client *http.Client
-}
-```
-
-Collections preserve registration order; route keys derive from source paths.
-Public input retains slices of pointers. Frame building shallow-copies the
-node, replacing type/data but sharing children. Mutations are not synchronized.
-
-### Input Helpers
-
-`Input(source)` dispatches HTTP(S) URLs to `payload`. Local paths are inspected
-with `os.Stat`: directories use `dir`, and other paths use `file`. `Input` wraps
-the single `*One` returned by `file` in an `N`. `Load` fetches through `payload`
-and decodes the response bytes; it does not dispatch local paths.
-
-`dir` groups files and directory headers during `fs.WalkDir`. `normalize` removes
-non-colliding final filename extensions and applies newline-separated ordering
-from normalized `sequence` files. It returns only the root header and ordered
-files, omitting sequence files and child directory headers. The root has its
-basename, empty type, and nil data; files retain MIME types and bytes with
-root-relative, slash-separated names. No manifest is needed.
-
-File symlinks are read; broken links and directory links produce errors.
-A symlink supplied as the root is followed. Failures return nil and an error
-with source context, not partial resources. Routing tests are in
-[fx/input_test.go](fx/input_test.go).
-
-| Helper                              | Role                                                                                                            |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `(*fx).payload(source)`            | GET, reject non-2xx, and return one raw resource without decoding.                                               |
-| `(*fx).dir(path)`                  | Walk a directory and return its root header followed by normalized, ordered files.                              |
-| `(*fx).normalize(groups)`          | Normalize file names and apply per-directory sequencing while omitting child directory headers.                 |
-| `(*fx).file(path)`                  | Read bytes and construct a typed resource using the filename, including its extension.                         |
-
-Single-file input preserves the filename and extension. URL input preserves the
-exact supplied URL as its name, including host and query, even after redirects.
-Directory input normalizes file names and applies sequencing; MIME detection
-still uses each file's original extension before normalization.
-
-### Remote Transport Caveat
-
-`payload` returns response-body bytes without decoding. The standard Go HTTP
-transport can automatically decompress responses carrying `Content-Encoding: gzip`.
-`Load` passes the resulting bytes to `Decode`, which expects raw wire bytes.
-Unmarked gzip artifacts fail decoding; neither `Input` nor `Load` falls back
-from a decoding failure to a different representation.
-
-### Frame Builder
-
-`(*fx).build` uses case-sensitive regular expressions for exact tags:
+Both frames and public collections use the same format, repeated until EOF:
 
 ```text
-(?s)<style>(.*?)</style>
-(?s)<script>(.*?)</script>
+unsigned-varint metadata-pair count
+for each pair:
+    unsigned-varint key byte length; UTF-8 key
+    unsigned-varint value byte length; UTF-8 value
+unsigned-varint data byte length; raw data
 ```
 
-Multiple matching styles are concatenated and prepended; one style stays in
-place. Matching scripts are removed and merged at the end. Bodies whose
-trimmed source does not begin with `{` get block-wrapped, and the merged
-script receives an outer block. Output is a shallow node copy with rewritten
-data and `Type: "text/html"`.
-
-Attributes, uppercase tags, module scripts, and external scripts are not
-handled by the merger. Unmatched tags keep their original HTML behavior.
-Block scoping does not isolate globals, DOM access, asynchronous work, or
-privileges. This is not sanitization or general HTML parsing.
-
-### Bootstrap and Serving
-
-`(*fx).universe()` creates three positional nodes:
-
-```text
-0: { Name: "universe", Type: "text/html", Data: Zero.UniverseHTML }
-1: { Ones: frames }
-2: { Ones: panels }
-```
-
-The containers have otherwise zero-valued fields. Browser initialization
-depends on position, not names.
-
-`(*fx).handle(path, bytes)` closes over encoded bytes in a `ServeMux` handler,
-writing octet-stream/gzip headers on every response. The root route is a
-catch-all; route keys and patterns follow Go mux semantics. `Start` encodes
-once per route at startup, while `Save` encodes on each invocation.
-
-`(*fx).cors(next)` sets allowed-origin/method headers, returns `204` for
-`OPTIONS`, and passes other requests through. It advertises rather than
-enforces `GET, OPTIONS`. Compression is unconditional, without per-request
-`Accept-Encoding` negotiation.
-
-## Wire Protocol
-
-After gzip decompression, a list is encoded as:
-
-```text
-unsigned-varint node count
-repeat for each node:
-    unsigned-varint name byte length; UTF-8 name bytes
-    unsigned-varint type byte length; UTF-8 MIME type bytes
-    unsigned-varint data byte length; raw data bytes
-    child list (same format, starting with its count)
-```
-
-There is no version, magic prefix, or directory tag. A leaf ends in a zero
-child count. Field lengths count bytes, not characters.
-
-### Encoder
-
-Private `encoder` embeds `io.Writer`. `writeOnes` writes counts, fields, and
-children; `writeField` writes a byte length and bytes; `writeUvarint` uses
-`binary.PutUvarint` with a fixed scratch array.
-
-`encode` writes through best-compression gzip into an in-memory buffer. Internal
-writer errors are not propagated. Nodes must be non-nil and the tree acyclic;
-the encoder does not validate arbitrary user-created graphs.
-
-### Go Decoder
-
-`decode` opens gzip, reads its full decompressed contents, constructs a private
-`decoder` embedding `*bytes.Reader`, calls `readOnes(0)`, and rejects trailing
-bytes.
-
-`readOnes` rejects depths above 1000 and node counts larger than remaining
-minimum framing permits. It reads fields and recursively reconstructs nodes.
-`readField` bounds lengths against remaining bytes and uses `io.ReadFull`.
-These are framing checks, not resource limits: decompressed bytes are fully
-read before validation, without a total-size cap.
-
-## Browser Bootstrap
-
-The shell defines the circuit URL and `Pathless`, then runs on `DOMContentLoaded`:
-
-```js
-window.pathless = new Pathless();
-pathless.init();
-```
-
-Construction captures `#universe`. The asynchronous `init` loads `source('')`,
-stores the two content collections, and calls
-`this.exec(this.el, zero.data)`. Insertion adds four spaces,
-defines `Universe` and `Pointer`, and ends with:
-
-```js
-new Universe();
-```
-
-Universe's constructor exposes the frame-facing controls and `frame` getter
-directly on `pathless`, then calls `this.sync()` before returning. The instance
-is not stored on `pathless`; Universe passes itself directly to Pointer.
-Inline insertion constructs Universe and syncs visible spaces before `exec`
-returns, with the API already installed. Sync skips empty collections without an outer
-frame-count guard. `Pathless` has no Universe-specific getter or binding list;
-there is no `pathless.input` object or stored ready promise.
-
-### Pathless Private Components
-
-Pathless extends native `EventTarget`; the shared instance owns event listeners
-and dispatch for the whole system. Universe publishes completed status changes
-on it without a separate event target, subscription registry, or `onChange` wrapper.
-Frames do not register event listeners and need no listener cleanup. System-managed
-frame binding is outside the scope of these changes; the runtime does not depend
-on Keyboard or any other frame implementation.
-
-Pathless owns the `status` Map of field names to getter functions. `get(field)`
-evaluates only the requested getter, returning `undefined` for an unknown field.
-Without a field, `get()` builds a frozen snapshot from every registered getter.
-Pathless does not hardcode system field names; Universe registers its own live
-readers. The Map is system-managed, not a frame mutation API.
-
-`#cache` holds two kinds of entries: route strings map to fetch/decode promises;
-decoded node identities map to blob URL strings. `source` deletes rejected
-requests for retry and optionally maps top-level nodes to blob URLs. Each URL
-lookup explicitly creates and stores a Blob URL only on a cache miss. There
-is no invalidation, bounded retention, recursive conversion, or URL revocation.
-
-Static `#decoder` is a shared `TextDecoder`. Static `#range` is a shared DOM
-`Range`; `exec` creates a contextual fragment and inserts it with
-`replaceChildren`, enabling inline script execution. It returns `this` for
-chaining; it does not automatically sync or await asynchronous frame work.
-
-`Pathless.decode` closes over a byte offset. Its local helpers are:
-
-- `field`: reads a 32-bit little-endian byte length with `DataView`,
-  advances the offset, and returns a byte copy.
-
-It reads flat `{ name, type, data }` entries until the payload ends. Names
-and types become strings; data remains bytes. Payloads are assumed valid;
-truncated fields may be silently shortened, while truncated headers throw.
-It relies on browser HTTP gzip decompression. This client-first format
-is not yet compatible with the Go varint codec; see [README.md](README.md#wire-format).
-
-## Universe Private Components
-
-Construction creates three main space records and one panel record, each at
-frame zero with empty states/bindings, then calls `#init()`. Initialization
-registers status fields and exposes the frame-facing API before creating
-`Pointer()`, measuring, and observing the root border box with `ResizeObserver`.
-
-The controller is retained by its bound event listeners, not a `universe.pointer`
-property. The observer is constructed and observed directly without a stored
-handle. There is no teardown API for either.
-
-`#init()` installs explicit bound references to `x`, `y`, `navigate`, `layout`,
-`focus`, and `togglePanel`, together with the live read-only `frame` getter, in
-one `Object.defineProperties` call. Pathless already provides `source` and `get`,
-completing the frame-facing core. Other Universe state and lifecycle methods
-are not exposed as flat Pathless members. Public names are explicit descriptor
-keys rather than inferred from function names.
-
-The `frame` getter returns `{ el, state }`: the current space's first child
-element and its persistent frame-indexed map. It resolves the space on each
-access, so callers capture the context during synchronous initialization for later work.
-Constructing another Universe still adds observers/listeners and is not an
-idempotent reset.
-
-| Private member                     | Purpose                                                         |
-| ---------------------------------- | --------------------------------------------------------------- |
-| `#previous`                        | Last split layout/variant, used for single-space toggling.      |
-| `#rendering`                       | Temporary space context during synchronous script execution.    |
-| `#init()`                          | Register status, initialize input/geometry, and expose the API. |
-| `#cycle(index, direction, length)` | Positive modulo wrapping.                                       |
-| `#measure()`                       | Store root dimensions and normalize visible space origins.      |
-
-Each `space.origin` is its bounding rectangle's center in the shared plane,
-normalized using the root border-box dimensions, with positive Y upward.
-The root fills the viewport at `(0, 0)`; measurement and pointer conversion
-assume that placement rather than subtracting root offsets.
-Hidden spaces are measured only when visible.
-Resizes, focus/layout changes, and panel toggles trigger measurement. The
-observer has no disposal method.
-
-`space` chooses rendering context or focused main space. The `frame` getter lazily
-creates its state map at `states[frame]`. Universe registers `layout`, `variant`,
-`focused`, `panelOpen`, and `visible` getters in `pathless.status` before measuring
-or executing frames. The registered `visible` getter computes frozen indexes
-from layout, focus, and panel visibility. Internal `visible` only maps those
-indexes to space records.
-
-`sync` fills visible empty spaces unless explicit records are supplied. It
-chooses `pathless.frames`/`pathless.panels`, skips empty collections, sets
-`#rendering`, resets bindings, and executes data. `finally` clears rendering
-context even on an exception. It does not clamp stale indexes or roll back
-DOM. Async work runs after the rendering context has ended.
-
-`navigate` wraps and rerenders. The `focused` setter, `layout`, and `togglePanel`
-update root state, measure, and sync missing content. `focus` computes a visible
-main target and delegates to the setter. Completed transitions dispatch a
-`change` CustomEvent on Pathless with the frozen `pathless.get()` snapshot as `detail`; no-op
-commands do not notify. `sync` itself does not publish. Status includes no
-navigation indexes or frame-owned Map contents. Persistent state is per space/index;
-bindings and DOM are rebuilt, not stored in that state automatically.
-
-### CSS Components
-
-The shell owns CSS; the universe payload supplies the space elements. A fixed
-full-viewport grid uses `data-layout`/`data-variant` for grid areas,
-`data-focused` for selected main-space visibility, and class `panel` for a
-`15dvh` panel row. Main tracks use `minmax(0, 1fr)` to resist content overflow.
-
-`.space` supplies flex sizing, padding, minimum-size constraints, clipping,
-and a size container. Its first child flexes to fill it. The root is also a
-size container and has a pointer-transparent border overlay. Global CSS
-disables selection, native dragging, touch callouts, tap highlighting, root
-touch actions, and overscroll.
-
-## Pointer Private Machinery
-
-`Pointer` receives its Universe instance in the constructor and has nullable gesture `state`. It
-reads geometry and space context through its internal `this.universe`
-reference and dispatches navigation and panel toggling through bound Pathless methods.
-Universe's regular `x(left, right)` and `y(up, down)` methods assign callback
-pairs to the current space; Pointer only reads the bindings.
-Construction binds direct handler references to the controller and listens
-for root `pointerdown`, `pointerup`,
-`pointercancel`, and `lostpointercapture`. The last two delegate to `cancel`.
-There is no move listener or teardown API.
-
-1. `down` filters nonprimary/nonzero-button/overlapping presses, finds the
-   containing visible space, focuses a main space if needed, captures the
-   pointer, and records `{ id, start, space }`.
-2. `up` checks the active ID, cancels prevented releases or hidden spaces,
-   otherwise computes the endpoint and calls `output`.
-3. `cancel` clears only a matching pointer ID.
-4. `coordinate` maps client coordinates using measured root dimensions:
-  `x = 2 * clientX / width - 1`, `y = 1 - 2 * clientY / height`. Both are
-  clamped to `[-1, 1]`, so captured events outside the element map to its edges.
-5. `output` retains the pressed space/bindings/origin, clears gesture state,
-  then uses early returns to select swipe, central-origin panel toggle, or
-  directional tap.
-
-The swipe threshold is `0.1` normalized units, with horizontal dominance
-required for navigation; vertical-dominant swipes return without dispatching
-a tap. Panel toggling requires the maximum absolute value of all four endpoint
-coordinates to be at most `0.05`. Both press and release must therefore lie
-in the central `[-0.05, 0.05]` square, not along either full axis. The region
-spans 5% of root width and height and covers 0.25% of the plane. There is no
-debug overlay in the payload.
-Other taps compare offsets from `space.origin`, choosing horizontal on ties,
-and call `(start, end, space)`. Returns are ignored and promises are not awaited.
-
-Thresholds use the full root's normalized plane, not pixels or fractions of
-an individual space. The axes scale independently. The panel does not become
-the focused main space when pressed; the focus setter ignores nonmembers of
-the main spaces.
-
-## Observation
-
-Universe provides the device-independent observation model:
-
-- Three spaces
-- Shared layouts and variants
-- Focus
-- Frame navigation
-- Panel display
-- Per-frame state
-- Normalized pointer coordinates
-- Tap and swipe classification
-- Keyboard and gesture dispatch
-
-Physical devices provide different screens and input mechanisms, but frames observe one Pathless universe.
-
-A pointer, touch, or key event is normalized before a frame handles it. Screen dimensions affect the viewport without creating a separate application model.
-
-Pathless therefore does not reproduce an application across platforms. It establishes one point of origin that any HTTP-capable screen can observe.
-
-## Frames library
-
-`github.com/timefactoryio/frames` is a separate module built entirely on the four `Fx` methods:
-
-```go
-type Frames struct {
-	*pathless.Pathless
-	*fx.Fx
-}
-
-func NewFrames(p *pathless.Pathless) *Frames
-```
-
-Its `Fx` holds the `*pathless.Pathless` it was given plus the embedded frame and panel templates, and exposes template constructors:
-
-- `Home(logo, heading)` renders the home template. An SVG logo is inlined from its bytes, a local raster logo is registered as a public route and referenced by `data-src`, and a remote logo is referenced by `src`.
-- `Text(path)` reads one entry, converts markdown to HTML, and renders it.
-- `Slides(dir)` registers the directory as a public route and renders a template that fetches it by name.
-- `Keyboard()` registers the embedded keyboard template as a panel.
-
-Each constructor ends in `Frame(html)`. They are ordinary callers, not privileged ones.
-
-## Application
-
-An application is a `main` package that composes the two:
-
-```go
-func main() {
-	p := pathless.NewPathless()
-	f := frames.NewFrames(p)
-	f.Home("https://zero.s3.timefactory.io/timefactory.svg", "the point of origin")
-	f.Text("./theplan.md")
-	f.Slides("https://zero.s3.timefactory.io/slides")
-	f.Keyboard()
-	f.Start()
-}
-```
-
-`frames/one` is that demo. It demonstrates the libraries; it is not part of them.
-
-## Deployment
-
-Pathless requires one executable runtime.
-
-It may run as:
-
-- A compiled Go binary
-- A container image
-- A hosted service
-- A native host embedding the runtime and a web view
-
-Remote devices need no Pathless installation. They only require network access and a browser runtime.
-
-The deployment contract is:
-
-> Run one binary. Observe from any screen.
-
-## Design boundaries
-
-The architecture keeps several concerns deliberately separate:
-
-- `Zero` establishes observation.
-- `Input` converts resources into `One` values.
-- `Fx` composes the experience and serves the circuit.
-- `One` is both the domain type and the wire type.
-- Frames interpret resources.
-- Universe normalizes observation and interaction.
-
-The library defines no templates and no content. Templates are a separate module, and applications are a third. Each layer depends only on the interface below it.
-
-One recursive type covers a file, a directory, a frame, and a payload, so no conversion layer exists between what `Input` returns and what the circuit sends. Frames receive complete node metadata when identity and MIME type matter — associating slide images with descriptions, for example — without a second representation.
-
-The result is a small origin from which applications can be assembled without inheriting a device vendor’s application model.
+There is no outer entry count, nesting, version, or magic prefix. Metadata keys
+are sorted by Go's encoder. Empty bytes represent an empty collection.
+
+`N.Encode()` produces raw bytes. `zero.Decode` reads them, bounds-checks fields,
+rejects duplicate metadata keys, and copies resource data. The browser's
+`pathless.decode` reads the same format into entries with `meta` and byte views
+for `data`. It checks counts and lengths against the remaining bytes as it
+reads them. `pathless.source` adds Blob `url` values only when its second
+argument is `true`.
+Neither decoder performs gzip decompression.
+
+HTTP handlers add `Content-Encoding: gzip`; browser HTTP handling decompresses
+before `response.bytes()` runs. Unmarked gzip bytes are not valid input to the
+binary decoders. HTTP reads have no application-defined total-size cap.
+
+## Browser lifecycle
+
+On `DOMContentLoaded`, [the shell](fx/zero.html) creates `window.pathless`,
+constructs Input, registers default controls, and calls `init()`.
+Initialization fetches circuit root entries, separates `"frame"` and `"panel"`
+tags, parses their HTML into fragments, and mounts index zero in every
+nonempty space, including hidden spaces. Unknown tags throw.
+
+`source` caches one fetch/decode promise per path across all spaces. Each
+returned entry retains raw bytes and exposes a lazy `url` getter, creating
+one Blob URL on first access. Repeated reads reuse it, including after a
+frame remounts. Failed requests are evicted so later calls can retry.
+Templates do not need per-space resource caches or Blob conversion. Shared
+entries should be treated as read-only; URLs remain valid for the page lifetime.
+
+Only the first main space starts visible. Each space retains its own index and
+state maps. Navigation mounts a clone of the selected fragment, replacing DOM;
+visibility changes retain existing DOM. Rendering temporarily supplies the
+default `frame()` context, which returns to focus afterward. Capture context
+before asynchronous work. There is no ready event or idempotent reset API.
+
+`layout` is a `[current, previous]` array, not a callable method. Current is
+`null` for single-space mode, `0`/`1` for `x`/`y`, and `2` through `5` for
+`up`/`right`/`down`/`left`. The panel occupies a separate `15dvh` bottom region.
+`observable` includes all visible spaces. The `show` and `hide` setters accept
+space records or arrays; `hide` never hides focus.
+
+## Input dispatch
+
+Bindings are held in a `WeakMap` keyed by DOM element. Frame bindings take
+precedence over universe bindings; explicit clicks use the nearest registered
+ancestor. Successful dispatch prevents the native default. Callbacks are not
+awaited, and custom listeners or timers are not disposed automatically.
+
+Keyboard input ignores prevented events, editable controls, composition, and
+Ctrl/Meta/Alt shortcuts. Pointer input tracks one primary button-zero gesture
+with capture. Cancellation, lost capture, replaced frame, hidden space, or
+changed universe bounds discards it.
+
+Coordinates use the whole universe: left/right are `-1`/`1`, top/bottom are
+`1`/`-1`, with each axis clamped independently.
+
+- Movement of at least `0.1` is a swipe if horizontal displacement dominates
+  or ties; vertical-dominant movement is ignored.
+- Smaller gestures with both endpoints at `y <= -0.8` and `abs(x) >= 0.8`
+  dispatch `bottomcorner`, preserving focus.
+- Other taps choose direction from the endpoint's offset from the space center.
+  These gestures focus their originating space before dispatch.
+
+Keyboard and click callbacks receive null `start`/`end`; gestures receive
+coordinate pairs. A focused panel participates in navigation and cannot be
+hidden until focus moves.

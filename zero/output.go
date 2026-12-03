@@ -2,7 +2,6 @@ package zero
 
 import (
 	"bytes"
-	"compress/gzip"
 	"encoding/binary"
 	"fmt"
 	"slices"
@@ -15,8 +14,8 @@ type One struct {
 
 type N []*One
 
-// Encode serializes the payload, optionally gzip-compressing it.
-func (entries N) Encode(compress ...bool) []byte {
+// Encode serializes the payload.
+func (entries N) Encode() []byte {
 	var data []byte
 	var keys []string
 	for _, entry := range entries {
@@ -35,25 +34,7 @@ func (entries N) Encode(compress ...bool) []byte {
 		data = binary.AppendUvarint(data, uint64(len(entry.Data)))
 		data = append(data, entry.Data...)
 	}
-	if len(compress) > 0 && compress[0] {
-		return zip(data)
-	}
 	return data
-}
-
-func zip(data []byte) []byte {
-	var buf bytes.Buffer
-	writer, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-	if err != nil {
-		panic(err)
-	}
-	if _, err := writer.Write(data); err != nil {
-		panic(err)
-	}
-	if err := writer.Close(); err != nil {
-		panic(err)
-	}
-	return buf.Bytes()
 }
 
 func (z *zero) Load(source string) (N, error) {

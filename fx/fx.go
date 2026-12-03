@@ -20,30 +20,21 @@ type Fx interface {
 }
 
 type fx struct {
-	zero     string
-	pathless template.JS
-	input    template.JS
-	output   []byte
+	output []byte
 }
 
 func NewFx(path string) Fx {
-	f := &fx{
-		zero:     zero,
-		pathless: pathless,
-		input:    input,
-	}
-	zero := template.Must(template.New("").Parse(f.zero))
+	origin := template.Must(template.New("").Parse(zero))
 	var buf bytes.Buffer
-	buf.Grow(len(f.zero) + len(f.pathless) + len(f.input) + len(path))
-	if err := zero.Execute(&buf, struct {
+	buf.Grow(len(zero) + len(pathless) + len(input) + len(path))
+	if err := origin.Execute(&buf, struct {
 		PATH     string
 		PATHLESS template.JS
 		INPUT    template.JS
-	}{path, f.pathless, f.input}); err != nil {
+	}{path, pathless, input}); err != nil {
 		panic(err)
 	}
-	f.output = buf.Bytes()
-	return f
+	return &fx{output: buf.Bytes()}
 }
 
 func (f *fx) Origin() []byte {

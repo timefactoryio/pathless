@@ -19,72 +19,72 @@ class Pathless {
 	}
 
 	async init() {
-		for (const {
-			meta: { tag },
-			data,
-		} of await this.source()) {
+		for (const { meta: { tag }, data } of await this.source()) {
 			if (tag !== 'frame' && tag !== 'panel')
 				throw new Error(`Unknown template tag: ${tag}`);
-			(tag === 'frame' ? this.frames : this.panels).push(
-				Pathless.#range.createContextualFragment(
-					Pathless.#decoder.decode(data),
-				),
-			);
+			const templates = tag === 'frame' ? this.frames : this.panels;
+			const html = Pathless.#decoder.decode(data);
+			templates.push(Pathless.#range.createContextualFragment(html));
 		}
+		const panel = this.spaces[3];
 		for (const space of this.spaces)
-			space.frames = space === this.spaces[3] ? this.panels : this.frames;
+			space.frames = space === panel ? this.panels : this.frames;
 		this.#mount(this.spaces);
 		return this;
 	}
 
 	decode(bytes) {
 		let offset = 0;
+		const end = bytes.length;
 		const uint = () => {
 			let value = 0;
-			for (
-				let shift = 0;
-				shift < 53 && offset < bytes.length;
-				shift += 7
-			) {
+			for (let place = 1; offset < end && place < 2 ** 53; place *= 128) {
 				const byte = bytes[offset++];
-				value += (byte & 127) * 2 ** shift;
-				if (byte < 128 && Number.isSafeInteger(value)) return value;
+				value += (byte & 127) * place;
+				if (value > end - offset) break;
+				if (byte < 128) return value;
 			}
-			throw new Error('Invalid payload integer');
+			throw new Error('Invalid payload');
 		};
 		const field = () => {
 			const length = uint();
-			if (length > bytes.length - offset)
-				throw new Error('Truncated payload field');
 			return bytes.subarray(offset, (offset += length));
 		};
 		const text = () => Pathless.#decoder.decode(field());
-		const metadata = () => {
+		const entries = [];
+		while (offset < end) {
 			const meta = Object.create(null);
 			for (let count = uint(); count > 0; count--) meta[text()] = text();
-			return meta;
-		};
-
-		const entries = [];
-		while (offset < bytes.length)
-			entries.push({ meta: metadata(), data: field() });
+			entries.push({ meta, data: field() });
+		}
 		return entries;
 	}
-	source(path = '') {
-		if (this.#cache.has(path)) return this.#cache.get(path);
-		const request = fetch(path ? `${circuit}/${path}` : circuit)
-			.then((response) => {
-				if (!response.ok)
-					throw new Error(`HTTP ${response.status}: ${response.url}`);
-				return response.bytes();
-			})
-			.then((bytes) => this.decode(bytes))
-			.catch((error) => {
-				this.#cache.delete(path);
-				throw error;
-			});
-		this.#cache.set(path, request);
-		return request;
+	source(path = '', blobUrls = false) {
+		let cached = this.#cache.get(path);
+		if (!cached) {
+			const raw = fetch(path ? `${circuit}/${path}` : circuit)
+				.then(async (response) => {
+					if (!response.ok)
+						throw new Error(
+							`HTTP ${response.status}: ${response.url}`,
+						);
+					return this.decode(await response.bytes());
+				})
+				.catch((error) => {
+					this.#cache.delete(path);
+					throw error;
+				});
+			cached = { raw };
+			this.#cache.set(path, cached);
+		}
+		if (!blobUrls) return cached.raw;
+		return (cached.withUrls ??= cached.raw.then((entries) =>
+			entries.map(({ meta, data }) => ({
+				meta,
+				data,
+				url: URL.createObjectURL(new Blob([data], { type: meta.type })),
+			})),
+		));
 	}
 
 	get observable() {

@@ -38,7 +38,7 @@ class Input {
 	}
 	#dispatch(trigger, event, { space, el, start = null, end = null }) {
 		trigger = trigger.toLowerCase();
-		const frame = pathless.observable.includes(space)
+		const frame = !el && pathless.observable.includes(space)
 			? space.el.firstElementChild
 			: null;
 		for (const owner of el ? [el] : [frame, pathless.el]) {
@@ -51,13 +51,14 @@ class Input {
 	}
 
 	#keydown(event) {
-		if (this.#blocked(event) || event.isComposing) return;
-		if (event.ctrlKey || event.metaKey || event.altKey) return;
-		this.#dispatch(event.key, event, { space: pathless.focused });
+		const { key, isComposing, ctrlKey, metaKey, altKey } = event;
+		if (isComposing || ctrlKey || metaKey || altKey || this.#blocked(event))
+			return;
+		this.#dispatch(key, event, { space: pathless.focused });
 	}
 	#begin(event) {
-		if (this.#active || this.#blocked(event) || !event.isPrimary) return;
-		if (event.button !== 0) return;
+		if (this.#active || !event.isPrimary || event.button !== 0) return;
+		if (this.#blocked(event)) return;
 		const { space, el } = this.#target(event.target);
 		if (!space || el) return;
 		const bounds = pathless.el.getBoundingClientRect();
@@ -104,16 +105,16 @@ class Input {
 			if (this.#bindings.get(el)?.has('click')) return { space, el };
 		return { space };
 	}
-	#gesture({ start, end, space, bounds }) {
-		const deltaX = Math.abs(end[0] - start[0]);
-		const deltaY = Math.abs(end[1] - start[1]);
+	#gesture({ start: [startX, startY], end: [endX, endY], space, bounds }) {
+		const deltaX = Math.abs(endX - startX);
+		const deltaY = Math.abs(endY - startY);
 		if (Math.max(deltaX, deltaY) >= 0.1) {
 			if (deltaY > deltaX) return null;
-			return end[0] < start[0] ? 'swipe left' : 'swipe right';
+			return endX < startX ? 'swipe left' : 'swipe right';
 		}
 		if (
-			Math.max(start[1], end[1]) <= -0.8 &&
-			Math.min(Math.abs(start[0]), Math.abs(end[0])) >= 0.8
+			Math.max(startY, endY) <= -0.8 &&
+			Math.min(Math.abs(startX), Math.abs(endX)) >= 0.8
 		)
 			return 'bottomcorner';
 
@@ -123,8 +124,8 @@ class Input {
 			top + height / 2,
 			bounds,
 		);
-		const offsetX = end[0] - horizontal;
-		const offsetY = end[1] - vertical;
+		const offsetX = endX - horizontal;
+		const offsetY = endY - vertical;
 		if (Math.abs(offsetX) >= Math.abs(offsetY))
 			return offsetX < 0 ? 'left' : 'right';
 		return offsetY < 0 ? 'down' : 'up';

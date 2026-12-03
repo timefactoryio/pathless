@@ -2,7 +2,6 @@ package zero
 
 import (
 	"fmt"
-	"maps"
 	"mime"
 	"net/http"
 	"time"
@@ -11,7 +10,7 @@ import (
 type Zero interface {
 	Input(string) (N, error)
 	Output(...N) []N
-	Frame(string, ...map[string]string) (*One, error)
+	Frame(*One) (*One, error)
 	Frames(...*One) N
 }
 
@@ -39,21 +38,15 @@ func (z *zero) Output(entries ...N) []N {
 	return z.public
 }
 
-func (z *zero) Frame(uri string, metadata ...map[string]string) (*One, error) {
-	if len(metadata) > 1 {
-		return nil, fmt.Errorf("frame: expected at most one metadata map, got %d", len(metadata))
+func (z *zero) Frame(entry *One) (*One, error) {
+	if entry == nil {
+		return nil, fmt.Errorf("frame: missing entry")
 	}
-	entries, err := z.Input(uri)
-	if err != nil {
-		return nil, err
-	}
-	entry := entries[0]
 	if typ, _, err := mime.ParseMediaType(entry.Meta["type"]); err != nil || typ != "text/html" {
-		return nil, fmt.Errorf("frame %q: expected text/html, got %q", uri, entry.Meta["type"])
+		return nil, fmt.Errorf("frame %q: expected text/html, got %q", entry.Meta["name"], entry.Meta["type"])
 	}
-	entry.Meta["tag"] = "frame"
-	if len(metadata) == 1 {
-		maps.Copy(entry.Meta, metadata[0])
+	if _, ok := entry.Meta["tag"]; !ok {
+		entry.Meta["tag"] = "frame"
 	}
 	return entry, nil
 }
