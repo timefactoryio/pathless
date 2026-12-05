@@ -1,14 +1,30 @@
 # pathless
 
-Pathless serves a browser shell and a separate resource server (the circuit).
-Frames change inside screen regions without changing the page URL.
+A fixed runtime. An open-ended frame.
 
-See [define.md](define.md) for concepts and [mechanics.md](mechanics.md) for
-transport and runtime details.
+Pathless supplies the shell, screen allocation, navigation, focus, state,
+input handling, and resource transport. Developers build frames: HTML, styles,
+scripts, and whatever content or behavior the application needs. Frames change
+inside spaces without changing the page URL.
+
+A frame can use Pathless resources, fetch URLs or APIs directly, generate
+content, or use browser capabilities. The binary transport is included, not
+mandatory for every resource. Browser permissions and CORS still apply.
+
+The marginal frame adds its content, logic, and integrations, not another
+router, layout system, or input layer.
 
 ## Quick start
 
-Use the Go version in [go.mod](go.mod).
+Use the Go version in [go.mod](go.mod). Create `home.html`:
+
+```html
+<div class="frame">
+	<h1>{{.title}}</h1>
+</div>
+```
+
+Load, compose, and register it before starting the servers:
 
 ```go
 package main
@@ -21,244 +37,121 @@ import (
 
 func main() {
 	p := pathless.NewPathless()
-	entries, err := p.Input("./home.html")
+	frame, err := p.Frame("./home.html")
 	if err != nil {
 		log.Fatal(err)
 	}
-	frame, err := p.Frame(entries[0])
-	if err != nil {
-		log.Fatal(err)
-	}
+	frame.Meta[".title"] = "Welcome"
 	p.Frames(frame)
 	p.Start()
 }
 ```
 
-Create `home.html` first, then open `http://localhost:1000`.
-The circuit listens on `:1001`. Register content before starting servers.
+Open `http://localhost:1000`. The resource server, called the circuit, listens
+on `:1001`.
 
-## Go API
+## Making frames
 
-### Construction
+Begin a composition method with `Frame`; finish with `Frames`.
 
-```go
-func NewPathless(args ...string) *Pathless
+1. Call `Frame(uri)` to load entry zero, validate HTML, and set `tag` to `frame`.
+2. Keep the `name` and `type` supplied by `Input`. Set `tag` to `panel` for a panel.
+3. Add render-only metadata with dot-prefixed keys, such as `.title`.
+4. Reference those values in HTML with `{{.title}}` or standard Go template logic.
+5. Return `Frames(frame)` to render, clean up, register, and return the collection.
 
-type Pathless struct {
-	zero.Zero
-	fx.Fx
-	one.One
-	// private configuration
-}
-```
+`Frame` returns `(*zero.One, error)`. A composition method that propagates the
+error returns `(zero.N, error)` and ends with `return s.Frames(frame), nil`.
+See [examples/frames](examples/frames) for Go methods and matching HTML.
 
-The embedded interfaces expose resource, client, and server methods on `p`.
-Use the constructor; the zero-value struct has no implementations.
+`Frames` uses `text/template`: values, including HTML, are inserted verbatim.
+Only dot-prefixed metadata enters the template context. Those keys are removed
+after successful rendering; `name`, `type`, `tag`, and other metadata remain.
+Missing values, invalid templates, and nil entries panic. Frames are trusted
+content and execute in a shared document, not a sandbox.
 
-| Constructor arguments | Circuit CORS origin | Circuit URL in the client |
-| --- | --- | --- |
-| None | `*` | `http://localhost:1001` |
-| `"client.example", "data.example"` | `https://client.example` | `https://data.example` |
+## Resources
 
-Other argument counts panic. Pass hosts, not full URLs. Hosted mode changes
-advertised origins, not listening addresses or TLS: listeners remain HTTP on
-`:1000` and `:1001`. Supply HTTPS externally. The browser replaces `localhost`
-in the circuit URL with its current hostname.
+`zero.One` holds `Meta map[string]string` and `Data []byte`; `zero.N` is a
+collection of entry pointers.
 
-### Resources: `zero`
-
-```go
-type One struct {
-	Meta map[string]string
-	Data []byte
-}
-
-type N []*One
-
-type Zero interface {
-	Input(string) (N, error)
-	Frame(*One) (*One, error)
-	Frames(...*One) N
-	Output(...N) []N
-}
-
-func NewZero() Zero
-func (entries N) Encode() []byte
-func Decode([]byte) (N, error)
-```
-
-These types and functions belong to
-`github.com/timefactoryio/pathless/zero`. `zero.One` is a resource, distinct
-from the HTTP interface `one.One`.
-
-| Method | Behavior |
+| Method | Purpose |
 | --- | --- |
-| `Input(uri)` | Reads a local file, directory, or HTTP(S) URL. Does not register content. |
-| `Frame(entry)` | Validates an HTML resource and defaults an absent `tag` to `"frame"`. Returns the same `*One` without registering it. |
-| `Frames(frames...)` | Appends frame pointers and returns the full collection. No arguments returns it unchanged. |
-| `Output(collections...)` | Appends resource collections and returns all of them. No arguments returns them unchanged. |
+| `Input(uri) (N, error)` | Load a local file, directory, or HTTP(S) URL without registration. |
+| `Frame(uri) (*One, error)` | Load the first entry as an HTML frame, ready for composition. |
+| `Frames(...*One) N` | Render and register frames; no arguments retrieves the collection without rendering again. |
+| `Output(...N) []N` | Register public collections; no arguments retrieves them. |
 
-`Frame` does not load content or render templates. Pass a resource from `Input`
-or construct one yourself. Modify its `Meta` map directly; existing tags are
-preserved. HTML MIME parameters are allowed; nil or non-HTML input returns an
-error.
+For example, `assets, err := p.Input("./assets")`, followed by error handling
+and `p.Output(assets)`, publishes the collection at the circuit's `/assets`.
+The route comes from its first entry's `name`. Browser code can retrieve it
+with `await pathless.source('assets')`.
 
-Use `"tag": "panel"` for panel content:
+`N.Encode()` and `zero.Decode()` convert collections to and from raw binary.
+Resources remain shared references until the HTTP servers snapshot them.
 
-```go
-entries, err := p.Input("./controls.html")
-if err != nil {
-	log.Fatal(err)
-}
-entries[0].Meta["tag"] = "panel"
-panel, err := p.Frame(entries[0])
-if err != nil {
-	log.Fatal(err)
-}
-p.Frames(panel)
-```
+## Inside a frame
 
-For generated or embedded HTML, render it yourself and register it directly:
-
-```go
-p.Frames(&zero.One{
-	Meta: map[string]string{"type": "text/html", "tag": "frame"},
-	Data: renderedHTML,
-})
-```
-
-Frame registration does not render templates, rewrite scripts, or sanitize
-HTML. Only `"frame"` and `"panel"` tags are understood by the client.
-
-Publish a collection by its first entry's `name`:
-
-```go
-assets, err := p.Input("./assets")
-if err != nil {
-	log.Fatal(err)
-}
-p.Output(assets) // available at the circuit's /assets
-```
-
-`Frames` and `Output` retain references, not copies, and do not validate inputs.
-Public collections must have a non-nil first entry with the intended route
-name; encoded entries must be non-nil. Use names without a leading slash.
-Duplicate public names resolve to the last registered collection when the
-server is built. The circuit root is reserved for frames.
-
-Input naming:
-
-- Files preserve their basename and extension. MIME detection uses the
-  extension, then content sniffing.
-- URLs return one raw resource named by the supplied URL. Requests have a
-  ten-second timeout and require a `2xx` response. MIME detection uses a valid
-  response header, then the final URL's extension, then content sniffing.
-- Directories return a root name record followed by files with relative names.
-  Final extensions are removed where unambiguous. Per-directory `sequence`
-  files order entries and are omitted. Child directory records are omitted.
-
-`Encode()` and `zero.Decode()` operate on raw binary bytes, not gzip.
-There is no public `Load`, `Save`, `Panel`, or `Public` method.
-
-### Client generation: `fx`
-
-```go
-type Fx interface {
-	Origin() []byte
-}
-
-func NewFx(path string) Fx
-```
-
-`github.com/timefactoryio/pathless/fx` embeds the shell and browser scripts,
-renders them once with the circuit URL, and returns the cached, uncompressed
-HTML through `Origin()`. Rebuild after changing embedded files.
-
-### HTTP servers: `one`
-
-```go
-type One interface {
-	Pathless() *http.Server
-	Path(string) *http.Server
-}
-
-func NewOne(z zero.Zero, f fx.Fx) One
-```
-
-`github.com/timefactoryio/pathless/one` creates new, unstarted servers:
-
-| Factory | Address | Routes |
-| --- | --- | --- |
-| `p.Pathless()` | `:1000` | `/` serves client HTML; other paths or nonempty queries redirect to `/` with `303`. |
-| `p.Path(origin)` | `:1001` | `/` serves frames; `/name` serves a public collection; unknown names return `404`. |
-
-The circuit wraps all routes in CORS for the supplied origin, advertises GET,
-and answers OPTIONS with `204`. It does not enforce GET-only access or provide
-authentication. Both servers gzip successful content responses before serving;
-compression is not negotiated per request.
-
-Servers capture content when created. Finish registration and template
-rendering first; later collection changes do not update existing payloads.
-
-`p.Start()` creates both servers, starts the client server in a goroutine,
-and blocks serving the circuit. Errors panic, including normal server closure.
-For custom addresses, timeouts, or graceful shutdown, obtain the servers
-yourself and manage `ListenAndServe` and `Shutdown` instead.
-
-## Browser API
-
-Frame scripts use `window.pathless`, initialized by the shell. Each main space
-has independent navigation and state; the fourth space uses panel frames.
+Frame scripts use `window.pathless`:
 
 ```js
-const { space, el, state } = pathless.frame();
-state.set('count', (state.get('count') ?? 0) + 1);
-el.textContent = state.get('count');
-
-pathless.x(() => previous(), () => next());
-pathless.click(button, () => activate());
+const { el, state } = pathless.frame();
+const button = el.querySelector('button');
+button.textContent = state.get('count') ?? 0;
+pathless.click(button, () => {
+	const count = (state.get('count') ?? 0) + 1;
+	state.set('count', count);
+	button.textContent = count;
+});
 ```
 
-Give each frame an element root. Capture `frame()` synchronously for use in
-later callbacks: its default context is the rendering space, otherwise focus.
-Navigation rebuilds DOM but retains its state `Map`. Register bindings again
-for new DOM. Frame scripts are trusted code in the shared document.
+Give each frame an element root. Capture `frame()` before asynchronous work:
+it refers to the rendering space during mounting, otherwise the focused space.
+Navigation replaces DOM but retains each space's per-frame state `Map`.
+Register element bindings again when a frame mounts.
 
-| API | Behavior |
+| Browser API | Purpose |
 | --- | --- |
-| `frame(space?)` | Returns `{ space, el, state }`; space arguments are records from `pathless.spaces`, not DOM elements. |
-| `source(path = '', blobUrls = false)` | Returns a cached promise of entries with `meta` and raw `data`. Pass `true` to also assign Blob URLs as `url`. |
-| `decode(bytes)` | Returns entries with `meta` and `Uint8Array` views for `data`, without Blob URLs. |
-| `navigate(direction = 1, space?)` | Wraps navigation in a space; a zero step does not rerender. |
-| `focus(direction = 1, space?)` | Cycles visible spaces, including the panel. `focus(0, space)` selects one. |
-| `one(space?)` | Toggles single-space mode and the previous arrangement. |
-| `two()` / `three()` | Cycle the two-space / three-space arrangements. |
-| `panel(visible?)` | Toggles or explicitly sets panel visibility; a focused panel cannot be hidden. |
-| `register(triggers, callback, el?)` | Registers lowercase-matched trigger aliases; defaults to the universe element. |
-| `x(left, right)` / `y(up, down)` | Bind directional taps and `a`/`d` or `w`/`s` on the current frame element. |
-| `click(el, callback)` | Registers delegated activation for an element. |
+| `frame(space?)` | Current `{ space, el, state }`. |
+| `navigate(direction = 1, space?)` | Move through a space's frame collection, wrapping at either end. |
+| `focus(direction = 1, space?)` | Move focus among visible spaces; `focus(0, space)` selects one. |
+| `one(space?)`, `two()`, `three()` | Switch or cycle screen arrangements. |
+| `panel(visible?)` | Toggle or set panel visibility; move focus away before hiding a focused panel. |
+| `x(left, right)`, `y(up, down)` | Bind directional taps and corresponding letter keys to the current frame. |
+| `click(el, callback)` | Bind element activation. |
+| `register(triggers, callback, el?)` | Bind trigger aliases to an element, defaulting to the universe. |
+| `source(path = '', blobUrls = false)` | Fetch and cache a circuit collection as `{ meta, data }` entries; optionally add Blob URLs. |
+| `decode(bytes)` | Decode a raw binary collection. |
 
-Controls and registration methods return `pathless` for chaining. Input
-callbacks receive `{ trigger, space, el, start, end }`; ordinary functions
-also receive the binding element as `this`.
+Use ordinary `fetch()` for external sources; `pathless.source()` expects the
+Pathless binary format. With `source('assets', true)`, each entry also has a
+reusable `url` for images, audio, or other browser resources.
 
-Default controls: Tab focuses; `q`/`e` and horizontal swipes navigate;
-`z` or a bottom-corner tap toggles the panel; `1`/`2`/`3` select layouts.
+Default controls: **Tab** changes focus; **Q/E** or horizontal swipes navigate;
+**Z** or a bottom-corner tap toggles the panel; **1/2/3** change layouts.
+**A/D** and **W/S** are available through `x` and `y`.
 
-`source('assets')` fetches a named collection; `source()` fetches frames.
-Responses with unsuccessful HTTP status reject. Requests are cached by path,
-including in-flight promises; failures clear the cache for retry.
-Both modes share one fetch per path. The default mode creates no Blob URLs.
-The opt-in mode creates one URL per entry from its bytes and MIME type, and
-reuses those URLs for later opt-in calls. Raw `entry.data` remains available.
-The cache and its URLs last for the page lifetime; templates should not revoke them.
+## Runtime
 
-```js
-const { el } = pathless.frame();
-const [image] = await pathless.source('logo.png', true);
-el.querySelector('img').src = image.url;
-```
+| Package | Responsibility |
+| --- | --- |
+| `zero` | Load, compose, finalize, and encode resources. |
+| `fx` | Build the browser shell and provide presentation and interaction. |
+| `one` | Serve the shell and resource collections over HTTP. |
+| `pathless` | Connect the three packages. |
 
-Use a modern browser supporting `Response.bytes()`, contextual HTML fragments,
-CSS nesting, and container query units. There is no coordinated cleanup API
-for custom timers, listeners, state, or cached resources.
+`NewPathless()` uses local defaults. `NewPathless("client.example",
+"data.example")` sets the allowed client origin and advertised circuit URL
+to HTTPS hosts; it does not configure TLS or change listening addresses.
+
+`Start()` serves the shell on `:1000` and the circuit on `:1001`. For custom
+addresses or shutdown handling, obtain `p.Pathless()` and `p.Path(origin)`
+and manage the returned `http.Server` values yourself. Finish registration
+before creating servers; their payloads do not update afterward.
+
+The shared runtime targets modern browsers across screen sizes and pointer,
+touch, and keyboard input. Frame-specific layout and device APIs remain the
+frame's responsibility.
+
+See [define.md](define.md) for the model and [mechanics.md](mechanics.md) for
+transport, lifecycle, and runtime constraints.

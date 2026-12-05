@@ -19,7 +19,10 @@ class Pathless {
 	}
 
 	async init() {
-		for (const { meta: { tag }, data } of await this.source()) {
+		for (const {
+			meta: { tag },
+			data,
+		} of await this.source()) {
 			if (tag !== 'frame' && tag !== 'panel')
 				throw new Error(`Unknown template tag: ${tag}`);
 			const templates = tag === 'frame' ? this.frames : this.panels;
