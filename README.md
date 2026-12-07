@@ -116,7 +116,7 @@ Register element bindings again when a frame mounts.
 | `navigate(direction = 1, space?)` | Move through a space's frame collection, wrapping at either end. |
 | `focus(direction = 1, space?)` | Move focus among visible spaces; `focus(0, space)` selects one. |
 | `one(space?)`, `two()`, `three()` | Switch or cycle screen arrangements. |
-| `panel(visible?)` | Toggle or set panel visibility; move focus away before hiding a focused panel. |
+| `panel(visible?)` | Toggle or set panel visibility; closing a focused panel moves focus to a visible main space. |
 | `x(left, right)`, `y(up, down)` | Bind directional taps and corresponding letter keys to the current frame. |
 | `click(el, callback)` | Bind element activation. |
 | `register(triggers, callback, el?)` | Bind trigger aliases to an element, defaulting to the universe. |

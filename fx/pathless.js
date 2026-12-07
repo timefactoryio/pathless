@@ -113,7 +113,11 @@ class Pathless {
 	panel(visible = this.spaces[3].el.hidden) {
 		const space = this.spaces[3];
 		if (visible) this.show = space;
-		else this.hide = space;
+		else {
+			if (this.focused === space)
+				this.focused = this.observable.find((entry) => entry !== space);
+			this.hide = space;
+		}
 		return this;
 	}
 	navigate(direction = 1, space = this.focused) {
@@ -160,7 +164,7 @@ class Pathless {
 		if (count === 2 && this.focused === this.spaces[2])
 			this.focused = this.spaces[0];
 		this.show = count ? this.spaces.slice(0, count) : this.focused;
-		this.hide = count ? this.spaces.slice(count, 3) : this.spaces;
+		this.hide = this.spaces.slice(count, 3);
 		this.layout = [layout, this.layout[0]];
 		this.el.className = Pathless.#layouts[layout] ?? '';
 		return this;

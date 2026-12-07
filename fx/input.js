@@ -4,30 +4,26 @@ class Input {
 
 	constructor() {
 		pathless.register = this.register.bind(this);
-		pathless.x = this.#x.bind(this);
-		pathless.y = this.#y.bind(this);
+		const axis = (negative, positive) => (a, b) => {
+			const { el } = pathless.frame();
+			this.register(negative, a, el);
+			return this.register(positive, b, el);
+		};
+		pathless.x = axis(['a', 'left'], ['d', 'right']);
+		pathless.y = axis(['w', 'up'], ['s', 'down']);
 		pathless.click = (el, callback) =>
 			this.register(['click'], callback, el);
 
 		const { el } = pathless;
-		const complete = this.#complete.bind(this);
-		el.addEventListener('pointerdown', this.#begin.bind(this));
-		for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
-			el.addEventListener(type, complete);
-		el.addEventListener('click', this.#activate.bind(this));
+		el.addEventListener('pointerdown', this.#pointerdown.bind(this));
+		el.addEventListener('pointerup', this.#pointerup.bind(this));
+		const cancel = this.#cancel.bind(this);
+		for (const type of ['pointercancel', 'lostpointercapture'])
+			el.addEventListener(type, cancel);
+		el.addEventListener('click', this.#click.bind(this));
 		document.addEventListener('keydown', this.#keydown.bind(this));
 	}
 
-	#x(left, right) {
-		const { el } = pathless.frame();
-		this.register(['a', 'left'], left, el);
-		return this.register(['d', 'right'], right, el);
-	}
-	#y(up, down) {
-		const { el } = pathless.frame();
-		this.register(['w', 'up'], up, el);
-		return this.register(['s', 'down'], down, el);
-	}
 	register(triggers, callback, el = pathless.el) {
 		if (typeof callback !== 'function') return pathless;
 		let callbacks = this.#bindings.get(el);
@@ -38,9 +34,10 @@ class Input {
 	}
 	#dispatch(trigger, event, { space, el, start = null, end = null }) {
 		trigger = trigger.toLowerCase();
-		const frame = !el && pathless.observable.includes(space)
-			? space.el.firstElementChild
-			: null;
+		const frame =
+			!el && pathless.observable.includes(space)
+				? space.el.firstElementChild
+				: null;
 		for (const owner of el ? [el] : [frame, pathless.el]) {
 			const callback = this.#bindings.get(owner)?.get(trigger);
 			if (!callback) continue;
@@ -56,9 +53,14 @@ class Input {
 			return;
 		this.#dispatch(key, event, { space: pathless.focused });
 	}
-	#begin(event) {
-		if (this.#active || !event.isPrimary || event.button !== 0) return;
-		if (this.#blocked(event)) return;
+	#pointerdown(event) {
+		if (
+			this.#active ||
+			!event.isPrimary ||
+			event.button !== 0 ||
+			this.#blocked(event)
+		)
+			return;
 		const { space, el } = this.#target(event.target);
 		if (!space || el) return;
 		const bounds = pathless.el.getBoundingClientRect();
@@ -72,11 +74,11 @@ class Input {
 		};
 		pathless.el.setPointerCapture(event.pointerId);
 	}
-	#complete(event) {
+	#pointerup(event) {
 		const active = this.#active;
 		if (!active || active.id !== event.pointerId) return;
 		this.#active = null;
-		if (event.type !== 'pointerup' || this.#blocked(event)) return;
+		if (this.#blocked(event)) return;
 		const { space, frame, bounds } = active;
 		if (!pathless.observable.includes(space)) return;
 		if (space.el.firstElementChild !== frame) return;
@@ -89,7 +91,10 @@ class Input {
 		if (trigger !== 'bottomcorner') pathless.focus(0, space);
 		this.#dispatch(trigger, event, active);
 	}
-	#activate(event) {
+	#cancel(event) {
+		if (this.#active?.id === event.pointerId) this.#active = null;
+	}
+	#click(event) {
 		if (this.#blocked(event)) return;
 		const context = this.#target(event.target);
 		if (!context.space || !context.el) return;
@@ -108,10 +113,12 @@ class Input {
 	#gesture({ start: [startX, startY], end: [endX, endY], space, bounds }) {
 		const deltaX = Math.abs(endX - startX);
 		const deltaY = Math.abs(endY - startY);
-		if (Math.max(deltaX, deltaY) >= 0.1) {
-			if (deltaY > deltaX) return null;
-			return endX < startX ? 'swipe left' : 'swipe right';
-		}
+		if (Math.max(deltaX, deltaY) >= 0.1)
+			return deltaY > deltaX
+				? null
+				: endX < startX
+					? 'swipe left'
+					: 'swipe right';
 		if (
 			Math.max(startY, endY) <= -0.8 &&
 			Math.min(Math.abs(startX), Math.abs(endX)) >= 0.8
