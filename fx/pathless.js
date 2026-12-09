@@ -90,6 +90,18 @@ class Pathless {
 		));
 	}
 
+	async post(path) {
+		if (!path.startsWith('/'))
+			throw new Error('Expected a POST path starting with /');
+		const response = await fetch(`${circuit}${path}`, {
+			method: 'POST',
+			cache: 'no-store',
+			redirect: 'error',
+		});
+		if (!response.ok)
+			throw new Error(`HTTP ${response.status}: ${response.url}`);
+	}
+
 	get observable() {
 		return this.spaces.filter((space) => !space.el.hidden);
 	}

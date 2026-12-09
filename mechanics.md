@@ -11,9 +11,11 @@ Implementation details behind the [frame-building API](README.md).
 3. `Frames(entries...)` renders each entry with `text/template`, exposing only
    dot-prefixed metadata under unprefixed names. It replaces `Data`, removes
    those keys, and appends the entry. `Frames()` only retrieves the collection.
-4. `Output` registers public collections. The HTTP server factories encode and
-   gzip registered content once; subsequent mutations do not update responses.
-5. `Start` runs the shell on `:1000` and the circuit on `:1001`.
+4. `Output` registers public collections. The circuit server factory snapshots
+   the routes and encodes and gzips registered content. Subsequent mutations
+   do not update responses.
+5. `Start` runs the shell on `:1000` and the shared GET and POST circuit
+   on `:1001`.
 
 `Frame` returns loading and type errors. `Frames` panics on nil entries,
 template errors, or missing template values. A failed render leaves that
@@ -51,7 +53,7 @@ There is no outer count or version header. `N.Encode()` sorts metadata keys.
 `zero.Decode` reconstructs entries and copies their bytes; browser
 `pathless.decode` returns `{ meta, data }` entries with byte views.
 
-The codecs handle raw bytes, not gzip. HTTP responses carry
+The codecs handle raw bytes, not gzip. GET resource responses carry
 `Content-Encoding: gzip`, so the browser decompresses before decoding.
 
 ## HTTP
@@ -62,8 +64,12 @@ each collection's first entry's `name`. Unknown names return `404`.
 Public collections must be nonempty with non-nil entries; route names should
 have no leading slash. Duplicate names resolve to the last registered collection.
 
-CORS allows the configured client origin and answers OPTIONS with `204`.
-It is not authentication, and advertised GET access is not method enforcement.
+The circuit also calls registered Go callbacks on exact, bodyless POST
+routes and acknowledges normal completion with `200 OK` and an empty body.
+The callback is stored on the registered entry and is never encoded.
+The circuit server in `one` applies CORS using the configured origins.
+It advertises GET, HEAD, and POST and answers OPTIONS with `204`. It checks
+the browser's origin before dispatching POSTs; this is not authentication.
 Compression is precomputed, not negotiated. TLS, custom server settings, and
 graceful shutdown belong to deployment code; `Start` panics on server errors.
 

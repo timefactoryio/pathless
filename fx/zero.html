@@ -86,10 +86,7 @@
 			}
 		</style>
 		<script>
-			const circuit = '{{.PATH}}'.replace(
-				'localhost',
-				location.hostname,
-			);
+			const circuit = {{.CIRCUIT}} || `${location.protocol}//${location.hostname}:1001`;
 			{{.PATHLESS}}
 			{{.INPUT}}
 			document.addEventListener('DOMContentLoaded', () => {

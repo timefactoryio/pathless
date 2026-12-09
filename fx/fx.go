@@ -23,15 +23,15 @@ type fx struct {
 	output []byte
 }
 
-func NewFx(path string) Fx {
+func NewFx(circuitURL string) Fx {
 	origin := template.Must(template.New("").Parse(zero))
 	var buf bytes.Buffer
-	buf.Grow(len(zero) + len(pathless) + len(input) + len(path))
+	buf.Grow(len(zero) + len(pathless) + len(input) + len(circuitURL))
 	if err := origin.Execute(&buf, struct {
-		PATH     string
+		CIRCUIT  string
 		PATHLESS template.JS
 		INPUT    template.JS
-	}{path, pathless, input}); err != nil {
+	}{circuitURL, pathless, input}); err != nil {
 		panic(err)
 	}
 	return &fx{output: buf.Bytes()}

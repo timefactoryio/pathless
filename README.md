@@ -81,6 +81,8 @@ collection of entry pointers.
 | `Frame(uri) (*One, error)` | Load the first entry as an HTML frame, ready for composition. |
 | `Frames(...*One) N` | Render and register frames; no arguments retrieves the collection without rendering again. |
 | `Output(...N) []N` | Register public collections; no arguments retrieves them. |
+| `Post(name string, callback func()) error` | Register a callback at an exact POST path. |
+| `Posts() []N` | Retrieve the registered POST collections in registration order. |
 
 For example, `assets, err := p.Input("./assets")`, followed by error handling
 and `p.Output(assets)`, publishes the collection at the circuit's `/assets`.
@@ -89,6 +91,33 @@ with `await pathless.source('assets')`.
 
 `N.Encode()` and `zero.Decode()` convert collections to and from raw binary.
 Resources remain shared references until the HTTP servers snapshot them.
+
+## Action routes
+
+Register bodyless POST callbacks before calling `Start` or `Path`. For example,
+bind an `index.Rebuild` method with signature `func()`:
+
+```go
+if err := p.Post("/rebuild", index.Rebuild); err != nil {
+	log.Fatal(err)
+}
+```
+
+In a frame, send a POST to `${circuit}/<name>` without a body or query string.
+There is no required prefix:
+
+```js
+const response = await fetch(`${circuit}/rebuild`, { method: 'POST' });
+if (!response.ok) throw new Error(`HTTP ${response.status}`);
+```
+
+When the callback returns normally, the server sends `200 OK` with an empty body.
+The binary encoder never includes the callback.
+
+Routes are exact and callbacks may run concurrently. Browser POSTs must come
+from an allowed client origin.
+The origin check is not authentication: clients without an `Origin` header can
+also call these routes. Protect privileged actions before exposing the server.
 
 ## Inside a frame
 
@@ -137,17 +166,22 @@ Default controls: **Tab** changes focus; **Q/E** or horizontal swipes navigate;
 | --- | --- |
 | `zero` | Load, compose, finalize, and encode resources. |
 | `fx` | Build the browser shell and provide presentation and interaction. |
-| `one` | Serve the shell and resource collections over HTTP. |
+| `one` | Serve the shell, resource collections, and action routes over HTTP. |
 | `pathless` | Connect the three packages. |
 
-`NewPathless()` uses local defaults. `NewPathless("client.example",
-"data.example")` sets the allowed client origin and advertised circuit URL
+`NewPathless()` allows `http://localhost:1000` and `http://127.0.0.1:1000`
+as local client origins.
+The shell derives its local circuit URL from the page's protocol and hostname,
+using port `1001`.
+`NewPathless("client.example",
+"data.example")` sets the allowed client origin and shared circuit URL
 to HTTPS hosts; it does not configure TLS or change listening addresses.
 
-`Start()` serves the shell on `:1000` and the circuit on `:1001`. For custom
-addresses or shutdown handling, obtain `p.Pathless()` and `p.Path(origin)`
-and manage the returned `http.Server` values yourself. Finish registration
-before creating servers; their payloads do not update afterward.
+`Start()` serves the shell on `:1000` and the circuit on `:1001`. The circuit
+handles both GET resources and POST actions. For custom addresses or shutdown
+handling, use `p.Pathless()` and `p.Path(origins...)` and manage the
+`http.Server` values yourself. Finish registration before creating servers;
+their payloads and routes do not update afterward.
 
 The shared runtime targets modern browsers across screen sizes and pointer,
 touch, and keyboard input. Frame-specific layout and device APIs remain the
