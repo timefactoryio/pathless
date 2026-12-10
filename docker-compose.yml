@@ -1,0 +1,49 @@
+services:
+  local:
+    image: timefactory/pathless
+    container_name: pathless
+    pull_policy: always
+    restart: always
+    networks:
+      - timefactory
+    ports:
+      - 127.0.0.1:1000:1000
+    environment:
+      FX: "${FX:-http://localhost:1001}"
+
+  # pathless.<tailnet>.ts.net
+  tailscale:
+    image: timefactory/pathless
+    container_name: pathless
+    pull_policy: always
+    restart: always
+    networks:
+      - timefactory
+    # ports:
+    #   - <tailnet device>:1000:1000
+    environment:
+      FX: "${FX:-http://fx.<tailnet>.ts.net:1001}"
+
+  prod:
+    image: timefactory/pathless
+    container_name: pathless
+    pull_policy: always
+    restart: always
+    networks:
+      - timefactory
+    expose:
+      - 1000
+    environment:
+      FX: https://fx.timefactory.io
+    # labels:
+    #   - traefik.enable=true
+    #   - traefik.http.routers.origin.service=origin
+    #   - traefik.http.routers.origin.rule=Host(`timefactory.io`)
+    #   - traefik.http.routers.origin.entrypoints=websecure
+    #   - traefik.http.routers.origin.tls=true
+    #   - traefik.http.routers.origin.tls.certresolver=cloudflare
+    #   - traefik.http.services.origin.loadbalancer.server.port=1000
+
+networks:
+  timefactory:
+    external: true

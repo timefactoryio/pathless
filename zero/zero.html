@@ -86,7 +86,7 @@
 			}
 		</style>
 		<script>
-			const circuit = {{.CIRCUIT}} || `${location.protocol}//${location.hostname}:1001`;
+			const fx = {{.FX}};
 			{{.PATHLESS}}
 			{{.INPUT}}
 			document.addEventListener('DOMContentLoaded', () => {

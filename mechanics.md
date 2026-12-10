@@ -1,43 +1,85 @@
 # Mechanics
 
-Implementation details behind the [frame-building API](README.md).
+## Quick start
 
-## Preparation and delivery
+Use the Go version in [go.mod](go.mod). Start a separate
+[FX server](https://github.com/timefactoryio/fx) at `http://localhost:1001`
+with at least one frame, and allow `http://localhost:1000` as a browser origin.
+Run `go run .` from this repository and open `http://localhost:1000`.
 
-1. `NewPathless` creates `zero`, builds the shell through `fx`, and shares both
-   with `one`. Construction starts no listeners.
-2. `Frame(uri)` calls `Input`, takes entry zero, validates `text/html`, and adds
-   `tag: frame`. Composition code modifies the entry before registration.
-3. `Frames(entries...)` renders each entry with `text/template`, exposing only
-   dot-prefixed metadata under unprefixed names. It replaces `Data`, removes
-   those keys, and appends the entry. `Frames()` only retrieves the collection.
-4. `Output` registers public collections. The circuit server factory snapshots
-   the routes and encodes and gzips registered content. Subsequent mutations
-   do not update responses.
-5. `Start` runs the shell on `:1000` and the shared GET and POST circuit
-   on `:1001`.
+## Model
 
-`Frame` returns loading and type errors. `Frames` panics on nil entries,
-template errors, or missing template values. A failed render leaves that
-entry's data and metadata unchanged; earlier successful entries remain
-registered. Substitutions are unescaped and all frame content is trusted.
+Pathless is a closed runtime with an open-ended content surface. Its shell,
+screen allocation, navigation, state, and interaction model stay constant.
+Frames define the application.
 
-Resources and collections share references. Preparation is not synchronized:
-finish composition and registration before creating servers.
+Building on Pathless means composing frames rather than rebuilding the
+infrastructure around each screen. A frame's complexity belongs to its feature:
+it can be a document, controls, a visualization, an editor, or another experience.
 
-## Input and transport
+### Terms
 
-`Input` returns `N` without decoding or registration:
+| Term | Meaning |
+| --- | --- |
+| Entry | Metadata and bytes decoded by the browser as `{ meta, data }`. |
+| Collection | A sequence of entries delivered by FX. |
+| Universe | The whole application surface, `#universe`. |
+| Space | A screen region with its own navigation index and per-frame state. |
+| Frame | Trusted HTML supplying content and behavior. The first three spaces share the main frame collection. |
+| Panel | A frame tagged `panel`, allocated to the fourth space. |
+| Focus | The visible space receiving default navigation and keyboard commands. |
+| Layout | The arrangement of spaces, independent of their content. |
+| FX | The separate server that delivers encoded frames and resources and handles actions. |
 
-- Files produce one entry, preserving basename and extension. MIME detection
-  uses the extension, then content sniffing.
-- HTTP(S) URLs produce one entry named by the source URL. GET requires a `2xx`
-  response and has a ten-second timeout. MIME detection uses a valid response
-  header, then the final URL's extension, then sniffing.
-- Directories produce a root name record followed by files with relative names.
-  Final extensions are removed where unambiguous; extensionless dotfiles remain.
-  Per-directory `sequence` files list local names to order first and are omitted
-  from the result. Unlisted files retain traversal order.
+Spaces own navigation and state. Frames own content and behavior. Layouts
+allocate screen area. The interaction layer dispatches keyboard and pointer
+input to the frame or the shared runtime.
+
+### Boundaries
+
+**Pathless serves the shell at `/`.** The shell fetches and decodes frames,
+allocates them to spaces, and supplies navigation, focus, layouts, state, and
+input dispatch. Frame navigation does not change the URL.
+
+**[FX](https://github.com/timefactoryio/fx) serves application content.**
+The browser connects to FX directly. A deployed FX server has its own hostname
+and allows the shell origin through CORS.
+
+FX is the default source for frames and resources. Frames can still fetch external
+URLs or APIs, generate their own content, and use browser capabilities.
+"Closed" describes the runtime contract, not isolation from external data or
+a security sandbox.
+
+## Configuration and shell delivery
+
+| Environment variable | Purpose | Default |
+| --- | --- | --- |
+| `FX` | Browser-reachable FX URL, without a trailing slash. | `http://localhost:1001` |
+| `LISTEN_ADDR` | Shell HTTP bind address in `host:port` form. | `:1000` |
+
+Deploy Pathless and FX on separate hostnames, for example
+`https://app.example.com` and `https://fx.example.com`. Set
+`FX=https://fx.example.com` and configure FX's CORS policy to allow the exact
+**shell origin** (`https://app.example.com` in this example). CORS is not
+authentication. If a reverse proxy terminates HTTPS on the same host, bind the
+shell to loopback with `LISTEN_ADDR=127.0.0.1:1000`.
+
+Pathless is a Go executable. `NewPathless` renders the embedded
+[`zero.html`](zero/zero.html) with the `FX` URL and inlines both browser scripts
+from [`zero/`](zero/). It compresses the output once and returns an HTTP
+handler. `main` starts the listener at `LISTEN_ADDR`.
+
+The handler serves the precompressed HTML at `/` without negotiating
+compression. Other paths or nonempty query strings get a `303` redirect to `/`.
+Pathless does not terminate TLS or forward FX requests.
+
+## FX transport
+
+The browser fetches the initial collection from the configured FX URL.
+`source('assets')` fetches `/assets` from FX, and
+`post('/rebuild')` sends a bodyless POST to FX's `/rebuild` endpoint.
+Neither request goes through the Pathless server. FX server configuration
+belongs in the [FX repository](https://github.com/timefactoryio/fx).
 
 Frames and public collections use the same binary format, repeated until EOF:
 
@@ -49,34 +91,14 @@ for each pair:
 unsigned-varint data byte length; raw data
 ```
 
-There is no outer count or version header. `N.Encode()` sorts metadata keys.
-`zero.Decode` reconstructs entries and copies their bytes; browser
-`pathless.decode` returns `{ meta, data }` entries with byte views.
-
-The codecs handle raw bytes, not gzip. GET resource responses carry
-`Content-Encoding: gzip`, so the browser decompresses before decoding.
-
-## HTTP
-
-The shell serves `/`; other paths or nonempty queries redirect to `/`.
-The circuit serves frames at `/` and public collections at `/name`, using
-each collection's first entry's `name`. Unknown names return `404`.
-Public collections must be nonempty with non-nil entries; route names should
-have no leading slash. Duplicate names resolve to the last registered collection.
-
-The circuit also calls registered Go callbacks on exact, bodyless POST
-routes and acknowledges normal completion with `200 OK` and an empty body.
-The callback is stored on the registered entry and is never encoded.
-The circuit server in `one` applies CORS using the configured origins.
-It advertises GET, HEAD, and POST and answers OPTIONS with `204`. It checks
-the browser's origin before dispatching POSTs; this is not authentication.
-Compression is precomputed, not negotiated. TLS, custom server settings, and
-graceful shutdown belong to deployment code; `Start` panics on server errors.
+There is no outer count or version header. `pathless.decode` returns
+`{ meta, data }` entries with byte views. It expects raw bytes: the browser
+handles HTTP content encoding before passing the response bytes to the decoder.
 
 ## Browser lifecycle
 
 The shell creates `window.pathless`, installs input handling and default
-controls, then calls `init()`. Initialization fetches circuit root entries,
+controls, then calls `init()`. Initialization fetches entries from the FX root,
 separates `frame` and `panel` tags, parses HTML into fragments, and mounts the
 first available frame in each space, including hidden spaces. Unknown tags throw.
 
@@ -86,18 +108,55 @@ state maps. Navigation clones a fragment and replaces DOM. Visibility changes
 retain DOM. Capture `pathless.frame()` synchronously before asynchronous work;
 its default context is the mounting space during rendering, otherwise focus.
 
-`source(path, blobUrls)` caches one fetch/decode promise per circuit path.
+`source(path, blobUrls)` caches one fetch/decode promise per FX path.
 Failures clear the cache for retry. The default returns raw entries; passing
-`true` also creates and caches Blob URLs using each entry's `type`. Both modes
-share the fetch. Treat shared entries as read-only and do not revoke shared URLs.
+`true` also gives each entry a cached `url` for images, audio, or other browser
+resources, using the entry's `type` to create the Blob. Both modes share the
+fetch. Treat shared entries as read-only and do not revoke shared URLs.
 The cache and URLs last for the page lifetime.
 
-Frames can use ordinary `fetch` independently of this pipeline. External
-sources remain subject to browser CORS, permissions, and network availability.
-Frames share a document; custom listeners, timers, and resources have no
-automatic disposal API.
+Use ordinary `fetch()` for external sources; `pathless.source()` expects the FX
+binary format. External sources remain subject to browser CORS, permissions,
+and network availability. Connect only to trusted FX servers: frames share the
+shell's document and are not sandboxed. Custom listeners, timers, and resources
+have no automatic disposal API.
+
+## Inside a frame
+
+Give each frame an element root. Frame scripts use `window.pathless`:
+
+```js
+const { el, state } = pathless.frame();
+const button = el.querySelector('button');
+button.textContent = state.get('count') ?? 0;
+pathless.click(button, () => {
+	const count = (state.get('count') ?? 0) + 1;
+	state.set('count', count);
+	button.textContent = count;
+});
+```
+
+Register element bindings again when a frame mounts.
+
+| Browser API | Purpose |
+| --- | --- |
+| `frame(space?)` | Current `{ space, el, state }`. |
+| `navigate(direction = 1, space?)` | Move through a space's frame collection, wrapping at either end. |
+| `focus(direction = 1, space?)` | Move focus among visible spaces; `focus(0, space)` selects one. |
+| `one(space?)`, `two()`, `three()` | Switch or cycle screen arrangements. |
+| `panel(visible?)` | Toggle or set panel visibility; closing a focused panel moves focus to a visible main space. |
+| `x(left, right)`, `y(up, down)` | Bind directional taps and corresponding letter keys to the current frame. |
+| `click(el, callback)` | Bind element activation. |
+| `register(triggers, callback, el?)` | Bind trigger aliases to an element, defaulting to the universe. |
+| `source(path = '', blobUrls = false)` | Fetch and cache an FX collection as `{ meta, data }` entries; optionally add Blob URLs. |
+| `post(path)` | Send a bodyless POST to an FX action. |
+| `decode(bytes)` | Decode a raw binary collection. |
 
 ## Layout and interaction
+
+Default controls: **Tab** changes focus; **Q/E** or horizontal swipes navigate;
+**Z** or a bottom-corner tap toggles the panel; **1/2/3** change layouts.
+**A/D** and **W/S** are available through `x` and `y`.
 
 `one`, `two`, and `three` select arrangements without changing content.
 The panel occupies a separate bottom region. `observable` contains visible

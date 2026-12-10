@@ -65,7 +65,7 @@ class Pathless {
 	source(path = '', blobUrls = false) {
 		let cached = this.#cache.get(path);
 		if (!cached) {
-			const raw = fetch(path ? `${circuit}/${path}` : circuit)
+			const raw = fetch(path ? `${fx}/${path}` : fx)
 				.then(async (response) => {
 					if (!response.ok)
 						throw new Error(
@@ -93,7 +93,7 @@ class Pathless {
 	async post(path) {
 		if (!path.startsWith('/'))
 			throw new Error('Expected a POST path starting with /');
-		const response = await fetch(`${circuit}${path}`, {
+		const response = await fetch(`${fx}${path}`, {
 			method: 'POST',
 			cache: 'no-store',
 			redirect: 'error',
