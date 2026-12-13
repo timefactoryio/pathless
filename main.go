@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	_ "embed"
 	"html/template"
+	"log"
 	"net/http"
 	"os"
 )
@@ -12,7 +13,7 @@ import (
 func main() {
 	fx := os.Getenv("FX")
 	if fx == "" {
-		fx = "http://localhost:1001"
+		log.Fatal("FX must be set to the browser-reachable FX URL")
 	}
 	if err := http.ListenAndServe(":1000", NewPathless(fx)); err != nil {
 		panic(err)
