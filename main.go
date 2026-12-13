@@ -14,11 +14,7 @@ func main() {
 	if fx == "" {
 		fx = "http://localhost:1001"
 	}
-	pathless := os.Getenv("LISTEN_ADDR")
-	if pathless == "" {
-		pathless = ":1000"
-	}
-	if err := http.ListenAndServe(pathless, NewPathless(fx)); err != nil {
+	if err := http.ListenAndServe(":1000", NewPathless(fx)); err != nil {
 		panic(err)
 	}
 }

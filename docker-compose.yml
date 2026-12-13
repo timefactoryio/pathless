@@ -1,36 +1,22 @@
 services:
-  local:
-    image: timefactory/pathless
-    container_name: pathless
-    pull_policy: always
-    restart: always
-    networks:
-      - timefactory
-    ports:
-      - 127.0.0.1:1000:1000
-    environment:
-      FX: "${FX:-http://localhost:1001}"
-
   # pathless.<tailnet>.ts.net
-  tailscale:
+  private:
     image: timefactory/pathless
     container_name: pathless
     pull_policy: always
     restart: always
     networks:
-      - timefactory
-    # ports:
-    #   - <tailnet device>:1000:1000
+      - pathless
     environment:
-      FX: "${FX:-http://fx.<tailnet>.ts.net:1001}"
+      FX: "${FX:-https://fx.<tailnet>.ts.net}"
 
-  prod:
+  public:
     image: timefactory/pathless
     container_name: pathless
     pull_policy: always
     restart: always
     networks:
-      - timefactory
+      - production # on dedicated prod network with reverse proxy (eg traefik on port 443)
     expose:
       - 1000
     environment:
