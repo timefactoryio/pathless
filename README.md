@@ -156,6 +156,13 @@ Default controls: **Tab** changes focus; **Q/E** or horizontal swipes navigate;
 **Z** or a bottom-corner tap toggles the panel; **1/2/3** change layouts.
 **A/D** and **W/S** are available through `x` and `y`.
 
+On touchscreens, pinch to add a main space, up to three. Spread across spaces
+to step back, or reverse a pinch before lifting to retrace the exact layouts.
+Start a spread inside one main space to show it alone; pinch again to restore
+the previous arrangement. An open panel stays visible. Lift either finger
+and slide the other right or left to cycle layout variants. Only movement
+changes the layout, not lifting a finger.
+
 `one`, `two`, and `three` select arrangements without changing content.
 The panel occupies a separate bottom region. `observable` contains visible
 spaces; `show` and `hide` accept space records or arrays. Focus cannot be hidden.
