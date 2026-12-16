@@ -25,6 +25,7 @@
 			#universe {
 				position: fixed;
 				inset: 0;
+				display: flex;
 				border-radius: 1svmin;
 				outline: 1px solid blue;
 				outline-offset: -1px;
@@ -37,24 +38,70 @@
 				-webkit-tap-highlight-color: transparent;
 				touch-action: none;
 				overscroll-behavior: none;
+				--panel-height: 15dvh;
+				&:has(> #three:not([hidden])) {
+					padding-bottom: var(--panel-height);
+				}
+				&.y {
+					flex-direction: column;
+				}
+				&:is(.up, .right, .down, .left) {
+					flex-flow: row wrap;
+					& > :is(#zero, #one, #two) {
+						flex: none;
+						width: 50%;
+						height: 50%;
+					}
+					& > #zero {
+						width: 100%;
+					}
+					&:is(.left, .right) {
+						flex-direction: column;
+						& > #zero {
+							width: 50%;
+							height: 100%;
+						}
+					}
+					&:is(.right, .down) > #zero {
+						order: 3;
+					}
+				}
 			}
 			.space {
-				position: absolute;
-				left: calc((1 + var(--x) - var(--w)) * 50%);
-				top: calc((1 - var(--y) - var(--h)) * 50%);
-				width: calc(var(--w) * 100%);
-				height: calc(var(--h) * 100%);
 				display: flex;
 				padding: 1cqmin;
 				overflow: hidden;
 				container-type: size;
+				&,
 				& > :first-child {
 					flex: 1;
 					min-width: 0;
 					min-height: 0;
 				}
+				&#three {
+					position: absolute;
+					inset: auto 0 0;
+					height: var(--panel-height);
+				}
 			}
 		</style>
+		<script>
+			const fx = {{.FX}};
+			{{.PATHLESS}}
+			{{.INPUT}}
+			document.addEventListener('DOMContentLoaded', () => {
+				window.pathless = new Pathless();
+				new Input();
+				pathless.register(['tab'], () => pathless.focus());
+				pathless.register(['q', 'swipe left'], () => pathless.navigate(-1));
+				pathless.register(['e', 'swipe right'], () => pathless.navigate(1));
+				pathless.register(['z', 'bottomcorner'], () => pathless.panel());
+				pathless.register(['1'], () => pathless.one());
+				pathless.register(['2'], () => pathless.two());
+				pathless.register(['3'], () => pathless.three());
+				pathless.init();
+			});
+		</script>
 	</head>
 	<body>
 		<div id="universe">
@@ -63,19 +110,5 @@
 			<div id="two" class="space" hidden></div>
 			<div id="three" class="space" hidden></div>
 		</div>
-		<script>
-			const fx = {{.FX}};
-			{{.PATHLESS}}
-			{{.INPUT}}
-			window.pathless = new Input();
-			pathless.register(['tab'], () => pathless.focus())
-				.register(['q', 'swipe left'], () => pathless.navigate(-1))
-				.register(['e', 'swipe right'], () => pathless.navigate())
-				.register(['z', 'bottomcorner'], () => pathless.panel())
-				.register(['1'], () => pathless.one())
-				.register(['2'], () => pathless.two())
-				.register(['3'], () => pathless.three())
-				.init();
-		</script>
 	</body>
 </html>
