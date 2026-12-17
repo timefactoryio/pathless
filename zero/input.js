@@ -53,45 +53,71 @@ class Input {
     this.#dispatch(key, event, { space: pathless.focused });
   }
   #pointerdown(event) {
-    if (
-      this.#active ||
-      !event.isPrimary ||
-      event.button !== 0 ||
-      this.#blocked(event)
-    )
-      return;
+    const active = this.#active;
+    if (event.button !== 0) return;
+    if (active ? active.type !== event.pointerType : !event.isPrimary) return;
+    if (active?.pointers.some(({ id }) => id === event.pointerId)) return;
     const { space, el } = this.#target(event.target);
-    if (!space || el) return;
-    const bounds = pathless.el.getBoundingClientRect();
+    if (active?.pointers.length === 2 || !space || el || this.#blocked(event)) {
+      this.#active = null;
+      return;
+    }
+    const bounds = active?.bounds ?? pathless.el.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    this.#active = {
+    this.#active ??= { bounds, type: event.pointerType, pointers: [] };
+    this.#active.pointers.push({
       id: event.pointerId,
       space,
       frame: space.el.firstElementChild,
       start: this.#coordinate(event.clientX, event.clientY, bounds),
-      bounds,
-    };
+    });
     pathless.el.setPointerCapture(event.pointerId);
   }
   #pointerup(event) {
     const active = this.#active;
-    if (!active || active.id !== event.pointerId) return;
-    this.#active = null;
-    if (this.#blocked(event)) return;
-    const { space, frame, bounds } = active;
-    if (!pathless.observable.includes(space)) return;
-    if (space.el.firstElementChild !== frame) return;
+    const pointer = active?.pointers.find(({ id }) => id === event.pointerId);
+    if (!pointer || pointer.end) return;
+    const { bounds, pointers } = active;
     const current = pathless.el.getBoundingClientRect();
     const keys = ["left", "top", "width", "height"];
-    if (keys.some((key) => bounds[key] !== current[key])) return;
-    active.end = this.#coordinate(event.clientX, event.clientY, bounds);
-    const trigger = this.#gesture(active);
+    if (
+      this.#blocked(event) ||
+      keys.some((key) => bounds[key] !== current[key]) ||
+      pointers.some(
+        ({ space, frame }) =>
+          !pathless.observable.includes(space) ||
+          space.el.firstElementChild !== frame,
+      )
+    ) {
+      this.#active = null;
+      return;
+    }
+    pointer.end = this.#coordinate(event.clientX, event.clientY, bounds);
+    if (pointers.some(({ end }) => !end)) return;
+    this.#active = null;
+    const [first, second] = pointers;
+    const context = { ...first, bounds };
+    if (second) {
+      const trigger = this.#twoPointerGesture(first, second, bounds);
+      if (trigger)
+        this.#dispatch(trigger, event, { ...context, space: pathless.focused });
+      return;
+    }
+    const trigger = this.#gesture(context);
     if (!trigger) return;
-    if (trigger !== "bottomcorner") pathless.focus(0, space);
-    this.#dispatch(trigger, event, active);
+    if (trigger === "topleftcorner" || trigger === "toprightcorner")
+      return this.#dispatch(trigger, event, {
+        ...context,
+        space: pathless.focused,
+      });
+    if (trigger !== "bottomcorner") pathless.focus(0, first.space);
+    this.#dispatch(trigger, event, context);
   }
   #cancel(event) {
-    if (this.#active?.id === event.pointerId) this.#active = null;
+    if (
+      this.#active?.pointers.some(({ id, end }) => id === event.pointerId && !end)
+    )
+      this.#active = null;
   }
   #click(event) {
     if (this.#blocked(event)) return;
@@ -107,6 +133,15 @@ class Input {
       if (this.#bindings.get(el)?.has("click")) return { space, el };
     return { space };
   }
+  #twoPointerGesture(first, second, { width, height }) {
+    const distance = ([x1, y1], [x2, y2]) =>
+      Math.hypot((x2 - x1) * width, (y2 - y1) * height) / 2;
+    const change =
+      distance(first.end, second.end) -
+      distance(first.start, second.start);
+    if (Math.abs(change) < 0.05 * Math.min(width, height)) return null;
+    return change > 0 ? "spread" : "pinch";
+  }
   #gesture({ start: [startX, startY], end: [endX, endY], space, bounds }) {
     const deltaX = Math.abs(endX - startX);
     const deltaY = Math.abs(endY - startY);
@@ -116,6 +151,10 @@ class Input {
         : endX < startX
           ? "swipe left"
           : "swipe right";
+    if (Math.min(startY, endY) >= 0.8) {
+      if (Math.max(startX, endX) <= -0.8) return "topleftcorner";
+      if (Math.min(startX, endX) >= 0.8) return "toprightcorner";
+    }
     if (
       Math.max(startY, endY) <= -0.8 &&
       Math.min(Math.abs(startX), Math.abs(endX)) >= 0.8

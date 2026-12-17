@@ -154,6 +154,10 @@ Register element bindings again when a frame mounts.
 
 Default controls: **Tab** changes focus; **Q/E** or horizontal swipes navigate;
 **Z** or a bottom-corner tap toggles the panel; **1/2/3** change layouts.
+Repeated taps in the top-left corner cycle the two-space layouts (**2**);
+repeated taps in the top-right corner cycle the three-space layouts (**3**).
+Like **1**, either a two-finger pinch or spread toggles between single-space
+view for the focused space and the previous layout.
 **A/D** and **W/S** are available through `x` and `y`.
 
 `one`, `two`, and `three` select arrangements without changing content.
@@ -168,7 +172,8 @@ element as `this`. Handled input prevents the native default.
 
 Keyboard handling leaves editable controls, composition, and Ctrl/Meta/Alt
 shortcuts alone. Pointer handling recognizes directional taps, horizontal
-swipes, and bottom-corner taps. Gestures are discarded when capture is lost,
+swipes, corner taps, and two-pointer pinches and spreads on release.
+Gestures are discarded when capture is lost,
 the frame changes, the space hides, or the universe bounds change.
 
 Use a modern browser supporting `Response.bytes()`, contextual HTML fragments,
