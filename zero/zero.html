@@ -43,11 +43,11 @@
         &:has(> #three:not([hidden])) {
           padding-bottom: var(--panel-height);
         }
-        &.y {
+        &:is(.y, .zz, .zzzz) {
           flex-direction: column;
         }
         &:is(.z, .zz, .zzz, .zzzz) {
-          flex-flow: row wrap;
+          flex-wrap: wrap;
           & > :is(#zero, #one, #two) {
             flex: none;
             width: 50%;
@@ -56,12 +56,9 @@
           & > #zero {
             width: 100%;
           }
-          &:is(.zz, .zzzz) {
-            flex-direction: column;
-            & > #zero {
-              width: 50%;
-              height: 100%;
-            }
+          &:is(.zz, .zzzz) > #zero {
+            width: 50%;
+            height: 100%;
           }
           &:is(.zz, .zzz) > #zero {
             order: 3;
@@ -86,23 +83,6 @@
         }
       }
     </style>
-    <script>
-      const fx = {{.FX}};
-      {{.PATHLESS}}
-      {{.INPUT}}
-      document.addEventListener('DOMContentLoaded', () => {
-      	window.pathless = new Pathless();
-      	new Input();
-      	pathless.register(['tab'], () => pathless.focus());
-      	pathless.register(['q', 'swipe left'], () => pathless.navigate(-1));
-      	pathless.register(['e', 'swipe right'], () => pathless.navigate(1));
-      	pathless.register(['z', 'bottomcorner'], () => pathless.panel());
-        pathless.register(['1', 'pinch', 'spread'], () => pathless.layout(0));
-        pathless.register(['2', 'topleftcorner'], () => pathless.layout(1));
-        pathless.register(['3', 'toprightcorner'], () => pathless.layout(2));
-      	pathless.init();
-      });
-    </script>
   </head>
   <body>
     <div id="universe">
@@ -111,5 +91,24 @@
       <div id="two" class="space" hidden></div>
       <div id="three" class="space" hidden></div>
     </div>
+    <script>
+      const fx = {{.FX}};
+      {{.INPUT}}
+      {{.PATHLESS}}
+      window.pathless = new Pathless();
+      pathless.register(['tab'], () => pathless.focus());
+      pathless.register(['q', 'swipe left'], () => pathless.navigate(-1));
+      pathless.register(['e', 'swipe right'], () => pathless.navigate(1));
+      pathless.register(['z', 'bottomcorner'], () => pathless.panel());
+      const layoutGestures = [
+        ['pinch', 'spread'],
+        ['topleftcorner'],
+        ['toprightcorner'],
+      ];
+      layoutGestures.forEach((gestures, index) =>
+        pathless.register([String(index + 1), ...gestures], () => pathless.layout(index)),
+      );
+      pathless.init();
+    </script>
   </body>
 </html>

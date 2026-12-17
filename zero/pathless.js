@@ -1,17 +1,18 @@
-class Pathless {
+class Pathless extends Input {
 	#cache = new Map();
 	#rendering = null;
 	#layout = [0, 0, null];
 	static #range = new Range();
 	static #decoder = new TextDecoder();
 	static #layouts = [
-		[''],
-		['x', 'y'],
+		['x'],
+		['y', 'yy'],
 		['z', 'zz', 'zzz', 'zzzz'],
 	];
 
 	constructor() {
-		this.el = document.getElementById('universe');
+		super(document.getElementById('universe'));
+		this.el.className = Pathless.#layouts[0][0];
 		this.spaces = Array.from(this.el.children, (el) => ({
 			el,
 			index: 0,
