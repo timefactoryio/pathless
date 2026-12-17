@@ -1,13 +1,17 @@
 class Pathless {
 	#cache = new Map();
 	#rendering = null;
+	#layout = [0, 0, null];
 	static #range = new Range();
 	static #decoder = new TextDecoder();
-	static #layouts = ['x', 'y', 'up', 'right', 'down', 'left'];
+	static #layouts = [
+		[''],
+		['x', 'y'],
+		['z', 'zz', 'zzz', 'zzzz'],
+	];
 
 	constructor() {
 		this.el = document.getElementById('universe');
-		this.layout = [null, null];
 		this.spaces = Array.from(this.el.children, (el) => ({
 			el,
 			index: 0,
@@ -105,31 +109,22 @@ class Pathless {
 	get observable() {
 		return this.spaces.filter((space) => !space.el.hidden);
 	}
-	set show(spaces) {
-		for (const space of Array.isArray(spaces) ? spaces : [spaces])
-			space.el.hidden = false;
-	}
-	set hide(spaces) {
-		for (const space of Array.isArray(spaces) ? spaces : [spaces])
-			if (space !== this.focused) space.el.hidden = true;
-	}
 
 	focus(direction = 1, space = this.focused) {
 		const spaces = this.observable;
-		if (spaces.includes(space))
-			this.focused = spaces.at(
-				(spaces.indexOf(space) + direction) % spaces.length,
-			);
+		const index = spaces.indexOf(space);
+		if (index !== -1)
+			this.focused = spaces.at((index + direction) % spaces.length);
 		return this;
 	}
 	panel(visible = this.spaces[3].el.hidden) {
-		const space = this.spaces[3];
-		if (visible) this.show = space;
-		else {
-			if (this.focused === space)
-				this.focused = this.observable.find((entry) => entry !== space);
-			this.hide = space;
+		const panel = this.spaces[3];
+		if (!visible && this.focused === panel) {
+			const main = this.spaces.find((space) => space !== panel && !space.el.hidden);
+			if (main) this.focused = main;
+			else this.layout(0, this.spaces[0]);
 		}
+		panel.el.hidden = !visible;
 		return this;
 	}
 	navigate(direction = 1, space = this.focused) {
@@ -146,16 +141,33 @@ class Pathless {
 		return { space, el: el.firstElementChild, state: states.get(index) };
 	}
 
-	one(space = this.focused) {
-		this.focused = space;
-		return this.#layout(this.layout[0] === null ? this.layout[1] : null);
-	}
-	two() {
-		return this.#layout(this.layout[0] === 0 ? 1 : 0);
-	}
-	three() {
-		const layout = this.layout[0];
-		return this.#layout(layout >= 2 ? ((layout - 1) % 4) + 2 : 2);
+	layout(index, space = this.focused) {
+		if (!Number.isInteger(index) || index < 0 || index >= Pathless.#layouts.length)
+			throw new RangeError('Expected a layout index of 0, 1, or 2');
+
+		const [currentIndex, currentVariant, previousSplit] = this.#layout;
+		let next = [index, 0, null];
+		if (index === 0) {
+			this.focused = space;
+			if (currentIndex !== 0) next[2] = [currentIndex, currentVariant];
+			else if (previousSplit) next = [...previousSplit, null];
+		} else if (currentIndex === index) {
+			next[1] = (currentVariant + 1) % Pathless.#layouts[index].length;
+		}
+
+		const [active, variant] = next;
+		const spaces = active + 1;
+		const single = active === 0;
+		if (spaces === 2 && this.focused === this.spaces[2])
+			this.focused = this.spaces[0];
+		for (let i = 0; i < 3; i++) {
+			const main = this.spaces[i];
+			main.el.hidden = single ? main !== this.focused : i >= spaces;
+		}
+		if (single && this.focused === this.spaces[3]) this.panel(true);
+		this.#layout = next;
+		this.el.className = Pathless.#layouts[active][variant];
+		return this;
 	}
 
 	#mount(spaces) {
@@ -170,15 +182,5 @@ class Pathless {
 		} finally {
 			this.#rendering = rendering;
 		}
-	}
-	#layout(layout) {
-		const count = layout === null ? 0 : layout < 2 ? 2 : 3;
-		if (count === 2 && this.focused === this.spaces[2])
-			this.focused = this.spaces[0];
-		this.show = count ? this.spaces.slice(0, count) : this.focused;
-		this.hide = this.spaces.slice(count, 3);
-		this.layout = [layout, this.layout[0]];
-		this.el.className = Pathless.#layouts[layout] ?? '';
-		return this;
 	}
 }

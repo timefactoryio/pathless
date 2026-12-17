@@ -141,7 +141,7 @@ Register element bindings again when a frame mounts.
 | `frame(space?)`                       | Current `{ space, el, state }`.                                                              |
 | `navigate(direction = 1, space?)`     | Move through a space's frame collection, wrapping at either end.                             |
 | `focus(direction = 1, space?)`        | Move focus among visible spaces; `focus(0, space)` selects one.                              |
-| `one(space?)`, `two()`, `three()`     | Switch or cycle screen arrangements.                                                         |
+| `layout(index, space?)`               | Switch or cycle the layout at index 0, 1, or 2.                                               |
 | `panel(visible?)`                     | Toggle or set panel visibility; closing a focused panel moves focus to a visible main space. |
 | `x(left, right)`, `y(up, down)`       | Bind directional taps and corresponding letter keys to the current frame.                    |
 | `click(el, callback)`                 | Bind element activation.                                                                     |
@@ -160,9 +160,11 @@ Like **1**, either a two-finger pinch or spread toggles between single-space
 view for the focused space and the previous layout.
 **A/D** and **W/S** are available through `x` and `y`.
 
-`one`, `two`, and `three` select arrangements without changing content.
-The panel occupies a separate bottom region. `observable` contains visible
-spaces; `show` and `hide` accept space records or arrays. Focus cannot be hidden.
+The **1/2/3** keys map to layout indices `0/1/2`. `layout(0, space?)` toggles
+single-space view, defaulting to the focused space. `layout(1)` and `layout(2)`
+cycle the two-space and three-space orientations without changing content.
+`layout()` controls main-space visibility; `panel()` controls the separate bottom
+region. `observable` lists visible spaces. Focus cannot be hidden.
 Use space records from `pathless.spaces`, not DOM elements, as API arguments.
 
 Bindings are keyed by element. Frame bindings take precedence over universe

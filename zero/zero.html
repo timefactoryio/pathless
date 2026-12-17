@@ -46,7 +46,7 @@
         &.y {
           flex-direction: column;
         }
-        &:is(.up, .right, .down, .left) {
+        &:is(.z, .zz, .zzz, .zzzz) {
           flex-flow: row wrap;
           & > :is(#zero, #one, #two) {
             flex: none;
@@ -56,14 +56,14 @@
           & > #zero {
             width: 100%;
           }
-          &:is(.left, .right) {
+          &:is(.zz, .zzzz) {
             flex-direction: column;
             & > #zero {
               width: 50%;
               height: 100%;
             }
           }
-          &:is(.right, .down) > #zero {
+          &:is(.zz, .zzz) > #zero {
             order: 3;
           }
         }
@@ -97,9 +97,9 @@
       	pathless.register(['q', 'swipe left'], () => pathless.navigate(-1));
       	pathless.register(['e', 'swipe right'], () => pathless.navigate(1));
       	pathless.register(['z', 'bottomcorner'], () => pathless.panel());
-      	pathless.register(['1', 'pinch', 'spread'], () => pathless.one());
-      	pathless.register(['2', 'topleftcorner'], () => pathless.two());
-      	pathless.register(['3', 'toprightcorner'], () => pathless.three());
+        pathless.register(['1', 'pinch', 'spread'], () => pathless.layout(0));
+        pathless.register(['2', 'topleftcorner'], () => pathless.layout(1));
+        pathless.register(['3', 'toprightcorner'], () => pathless.layout(2));
       	pathless.init();
       });
     </script>

@@ -34,7 +34,7 @@ class Input {
   #dispatch(trigger, event, { space, el, start = null, end = null }) {
     trigger = trigger.toLowerCase();
     const frame =
-      !el && pathless.observable.includes(space)
+      !el && space && !space.el.hidden
         ? space.el.firstElementChild
         : null;
     for (const owner of el ? [el] : [frame, pathless.el]) {
@@ -85,8 +85,7 @@ class Input {
       keys.some((key) => bounds[key] !== current[key]) ||
       pointers.some(
         ({ space, frame }) =>
-          !pathless.observable.includes(space) ||
-          space.el.firstElementChild !== frame,
+          space.el.hidden || space.el.firstElementChild !== frame,
       )
     ) {
       this.#active = null;
@@ -128,7 +127,9 @@ class Input {
   }
 
   #target(el) {
-    const space = pathless.observable.find((space) => space.el.contains(el));
+    const space = pathless.spaces.find(
+      (space) => !space.el.hidden && space.el.contains(el),
+    );
     for (; el && el !== pathless.el; el = el.parentElement)
       if (this.#bindings.get(el)?.has("click")) return { space, el };
     return { space };
